@@ -255,7 +255,7 @@ local function new_file()
   vim.bo[input_buf].bufhidden = "wipe"
   decorate_input(input_win, input_buf)
 
-  local opts = { buffer = input_buf, nowait = true, silent = true }
+  local opts = { buf = input_buf, nowait = true, silent = true }
   for _, mode in ipairs({ "i", "n" }) do
     vim.keymap.set(mode, "<CR>", confirm, opts)
     vim.keymap.set(mode, "<Esc>", close, opts)
@@ -526,7 +526,7 @@ local function open_file_picker(files, title, on_choice)
   vim.bo[list_buf].bufhidden = "wipe"
   decorate_input(input_win, input_buf)
 
-  local input_opts = { buffer = input_buf, nowait = true, silent = true }
+  local input_opts = { buf = input_buf, nowait = true, silent = true }
   for _, mode in ipairs({ "i", "n" }) do
     vim.keymap.set(mode, "<CR>", choose, input_opts)
     vim.keymap.set(mode, "<Esc>", close, input_opts)
@@ -536,7 +536,7 @@ local function open_file_picker(files, title, on_choice)
     vim.keymap.set(mode, "<Down>", function() move(1) end, input_opts)
     vim.keymap.set(mode, "<Up>", function() move(-1) end, input_opts)
   end
-  local list_opts = { buffer = list_buf, nowait = true, silent = true }
+  local list_opts = { buf = list_buf, nowait = true, silent = true }
   vim.keymap.set("n", "<CR>", choose, list_opts)
   vim.keymap.set("n", "<Esc>", close, list_opts)
   vim.keymap.set("n", "<C-c>", close, list_opts)
@@ -550,7 +550,7 @@ local function open_file_picker(files, title, on_choice)
 
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
     group = group,
-    buffer = input_buf,
+    buf = input_buf,
     callback = render,
   })
   vim.api.nvim_create_autocmd("VimResized", {
@@ -870,7 +870,7 @@ end
 
 local function setup_keymaps()
   for _, item in ipairs(menu) do
-    vim.keymap.set("n", item.key, item.action, { buffer = buf, nowait = true, desc = item.label })
+    vim.keymap.set("n", item.key, item.action, { buf = buf, nowait = true, desc = item.label })
   end
 end
 
@@ -921,7 +921,7 @@ local function attach()
   render()
 
   local group = vim.api.nvim_create_augroup("dotfiles.dashboard", { clear = true })
-  vim.api.nvim_create_autocmd("BufWinLeave", { group = group, buffer = buf, callback = restore_window_opts })
+  vim.api.nvim_create_autocmd("BufWinLeave", { group = group, buf = buf, callback = restore_window_opts })
   vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, { group = group, callback = render })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,

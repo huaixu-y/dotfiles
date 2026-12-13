@@ -90,7 +90,7 @@ fi
 # install_debian plus a case branch, and generalize show_plan/validate_plan
 # (their dnf/nodejs-npm wording is Fedora-specific). No COPR there, and
 # several packages need other sources (nushell, ghostty, yazi, lazygit,
-# fastfetch, Neovim >= 0.12, Nerd Font).
+# fastfetch, Neovim >= 0.13, Nerd Font).
 coprs=()
 packages=()
 build_fedora_plan() {
@@ -260,8 +260,8 @@ fi
 
 if command -v nvim >/dev/null; then
     nvim_ver="$(nvim --version | head -n1 | grep -oE '[0-9]+\.[0-9]+' | head -n1)"
-    if [[ "$(printf '%s\n' 0.12 "$nvim_ver" | sort -V | head -n1)" != "0.12" ]]; then
-        echo "warning: Neovim $nvim_ver found, but >= 0.12 is required (vim.pack)" >&2
+    if [[ "$(printf '%s\n' 0.13 "$nvim_ver" | sort -V | head -n1)" != "0.13" ]]; then
+        echo "warning: Neovim $nvim_ver found, but >= 0.13 is required by this configuration" >&2
     fi
 fi
 

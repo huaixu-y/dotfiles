@@ -111,10 +111,10 @@ vim.api.nvim_create_autocmd("LspAttach", {
       })
 
       -- Also trigger from the 2nd keyword character; register once per buffer
-      if #vim.api.nvim_get_autocmds({ group = completion_augroup, buffer = args.buf }) == 0 then
+      if #vim.api.nvim_get_autocmds({ group = completion_augroup, buf = args.buf }) == 0 then
         vim.api.nvim_create_autocmd("InsertCharPre", {
           group = completion_augroup,
-          buffer = args.buf,
+          buf = args.buf,
           callback = function()
             if vim.fn.pumvisible() ~= 0 then
               return
@@ -135,7 +135,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
     end
 
     -- gd/gD are not built-in defaults (those are the gr* maps)
-    local opts = { buffer = args.buf }
+    local opts = { buf = args.buf }
     vim.keymap.set("n", "gd", vim.lsp.buf.definition, opts)
     vim.keymap.set("n", "gD", vim.lsp.buf.declaration, opts)
     vim.keymap.set({ "n", "v" }, "<leader>lf", vim.lsp.buf.format, opts)
