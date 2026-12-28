@@ -1,6 +1,6 @@
 -- Dependency-free start page: rendered into the untouched empty buffer on a bare `nvim` launch.
-local picker = require("dashboard.picker")
-local search = require("dashboard.search")
+local file_picker = require("picker")
+local util = require("util")
 
 local M = {}
 
@@ -19,9 +19,9 @@ local banner = {
 
 local buf, win
 
-local truncate_tail = picker.truncate_tail
-local truncate_head = picker.truncate_head
-local display_path = picker.display_path
+local truncate_tail = util.truncate_tail
+local truncate_head = util.truncate_head
+local display_path = util.display_path
 
 local function hex_to_rgb(hex)
   return tonumber(hex:sub(2, 3), 16), tonumber(hex:sub(4, 5), 16), tonumber(hex:sub(6, 7), 16)
@@ -95,32 +95,10 @@ local function edit(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
-local function find_file()
-  search.find_files(function(cwd, files)
-    picker.pick(files, "Find file", function(choice)
-      edit(vim.fs.joinpath(cwd, choice))
-    end)
-  end)
-end
-
-local function recent_files()
-  local seen, files = {}, {}
-  for _, path in ipairs(vim.v.oldfiles) do
-    if vim.fn.filereadable(path) == 1 and not seen[path] then
-      seen[path] = true
-      files[#files + 1] = path
-      if #files >= 200 then
-        break
-      end
-    end
-  end
-  picker.pick(files, "Recent files", edit)
-end
-
 local menu = {
-  { icon = "󰈅", label = "New file", key = "n", action = picker.new_file, hl = "DotfilesDashboardIcon" },
-  { icon = "󰍉", label = "Find file", key = "f", action = find_file, hl = "DotfilesDashboardFindIcon" },
-  { icon = "󰋚", label = "Recent files", key = "r", action = recent_files, hl = "DotfilesDashboardRecentIcon" },
+  { icon = "󰈅", label = "New file", key = "n", action = file_picker.new_file, hl = "DotfilesDashboardIcon" },
+  { icon = "󰍉", label = "Find file", key = "f", action = file_picker.find_files, hl = "DotfilesDashboardFindIcon" },
+  { icon = "󰋚", label = "Recent files", key = "r", action = file_picker.recent_files, hl = "DotfilesDashboardRecentIcon" },
   { icon = "󰒓", label = "Open config", key = "c", action = function() edit(vim.fn.stdpath("config") .. "/init.lua") end, hl = "DotfilesDashboardConfigIcon" },
   { icon = "󰐥", label = "Quit", key = "q", action = function() vim.cmd.quit() end, hl = "DotfilesDashboardMutedIcon" },
 }
@@ -295,8 +273,18 @@ local function render()
 end
 
 local WINDOW_OPTS = { "number", "relativenumber", "signcolumn", "foldcolumn", "wrap", "list", "spell", "cursorline", "fillchars" }
-local dash_wins, saved_wo, live_wo = {}, {}, {}
-local origin_wo, pending_split_wo
+local DASH_WO = {
+  number = false,
+  relativenumber = false,
+  signcolumn = "no",
+  foldcolumn = "0",
+  wrap = false,
+  list = false,
+  spell = false,
+  cursorline = false,
+  fillchars = "eob: ",
+}
+local dash_wins, normal_wo = {}, nil
 
 local function read_wo(target_win)
   local snapshot = {}
@@ -307,46 +295,27 @@ local function read_wo(target_win)
 end
 
 local function apply_wo(target_win, snapshot)
-  for _, name in ipairs(WINDOW_OPTS) do
-    vim.wo[target_win][name] = snapshot[name]
-  end
-end
-
-local function normal_wo_of(target_win)
-  if dash_wins[target_win] and saved_wo[target_win] then
-    return vim.deepcopy(saved_wo[target_win])
-  end
-  return read_wo(target_win)
-end
-
-local function set_dash_wo(target_win, snapshot)
-  if not vim.api.nvim_win_is_valid(target_win) or vim.api.nvim_win_get_config(target_win).relative ~= "" then
+  if not target_win or not vim.api.nvim_win_is_valid(target_win) then
     return
   end
-  if not dash_wins[target_win] then
-    saved_wo[target_win] = snapshot or read_wo(target_win)
+  if vim.api.nvim_win_get_config(target_win).relative ~= "" then
+    return
   end
+  for name, value in pairs(snapshot) do
+    vim.wo[target_win][name] = value
+  end
+end
+
+local function set_dash_wo(target_win)
   dash_wins[target_win] = true
-  vim.wo[target_win].number = false
-  vim.wo[target_win].relativenumber = false
-  vim.wo[target_win].signcolumn = "no"
-  vim.wo[target_win].foldcolumn = "0"
-  vim.wo[target_win].wrap = false
-  vim.wo[target_win].list = false
-  vim.wo[target_win].spell = false
-  vim.wo[target_win].cursorline = false
-  vim.wo[target_win].fillchars = "eob: "
+  apply_wo(target_win, DASH_WO)
 end
 
 local function restore_window_opts(target_win)
   local wins = target_win and { target_win } or vim.tbl_keys(dash_wins)
   for _, w in ipairs(wins) do
-    local snapshot = saved_wo[w]
-    if dash_wins[w] and snapshot and vim.api.nvim_win_is_valid(w) then
-      apply_wo(w, snapshot)
-    end
+    apply_wo(w, normal_wo)
     dash_wins[w] = nil
-    saved_wo[w] = nil
   end
 end
 
@@ -385,53 +354,22 @@ local function attach()
   vim.bo[buf].buftype = "nofile"
   vim.bo[buf].bufhidden = "wipe"
 
-  saved_wo = {}
   dash_wins = {}
-  origin_wo = read_wo(win)
-  pending_split_wo = nil
-  set_dash_wo(win, vim.deepcopy(origin_wo))
+  set_dash_wo(win)
 
   setup_keymaps()
   render()
 
   local group = vim.api.nvim_create_augroup("dotfiles.dashboard", { clear = true })
-  -- Splits inherit window-local options from the dashboard window; restore them outside it.
-  vim.api.nvim_create_autocmd("WinNewPre", {
-    group = group,
-    callback = function()
-      pending_split_wo = normal_wo_of(vim.api.nvim_get_current_win())
-      vim.schedule(function() pending_split_wo = nil end)
-    end,
-  })
+  -- Apply global window defaults to normal buffers and fixed dashboard options to the start page.
   vim.api.nvim_create_autocmd("WinNew", {
     group = group,
     callback = function(args)
-      if not origin_wo or not vim.api.nvim_win_is_valid(args.win) then
-        return
-      end
-      local snapshot = pending_split_wo or vim.deepcopy(origin_wo)
-      pending_split_wo = nil
-      if vim.api.nvim_win_get_config(args.win).relative ~= "" then
-        return
-      end
-      if vim.api.nvim_win_get_buf(args.win) == buf then
-        set_dash_wo(args.win, snapshot)
-      elseif not dash_wins[args.win] then
-        apply_wo(args.win, snapshot)
-        live_wo[args.win] = vim.deepcopy(snapshot)
-      end
-    end,
-  })
-  -- Cache normal options before Neovim overwrites window options from its own wininfo cache on buffer switch.
-  vim.api.nvim_create_autocmd("BufLeave", {
-    group = group,
-    callback = function(args)
       if args.buf == buf then
-        return
-      end
-      local w = vim.api.nvim_get_current_win()
-      if vim.api.nvim_win_is_valid(w) and not dash_wins[w] and vim.api.nvim_win_get_config(w).relative == "" then
-        live_wo[w] = read_wo(w)
+        set_dash_wo(args.win)
+      elseif vim.wo[args.win].fillchars == "eob: " then
+        -- Splits from a dashboard window inherit its local window options.
+        restore_window_opts(args.win)
       end
     end,
   })
@@ -439,46 +377,38 @@ local function attach()
     group = group,
     callback = function(args)
       if args.buf == buf then
-        if dash_wins[args.win] then
-          set_dash_wo(args.win)
-        else
-          set_dash_wo(args.win, vim.deepcopy(live_wo[args.win] or origin_wo))
-        end
-      else
-        if dash_wins[args.win] then
-          restore_window_opts(args.win)
-        end
-        if vim.api.nvim_win_is_valid(args.win) and vim.api.nvim_win_get_config(args.win).relative == "" then
-          live_wo[args.win] = read_wo(args.win)
-        end
+        set_dash_wo(args.win)
+      elseif dash_wins[args.win] then
+        restore_window_opts(args.win)
       end
     end,
   })
-  vim.api.nvim_create_autocmd("BufWinLeave", { group = group, buf = buf, callback = function(args) restore_window_opts(args.win) end })
   vim.api.nvim_create_autocmd({ "BufLeave", "BufWipeout" }, {
     group = group,
     buf = buf,
-    callback = search.cancel,
+    callback = file_picker.cancel_search,
   })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(args)
-      local closed_win = tonumber(args.match)
-      live_wo[closed_win] = nil
-      restore_window_opts(closed_win)
+      dash_wins[tonumber(args.match)] = nil
     end,
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group,
     buf = buf,
     callback = function()
-      restore_window_opts()
-      saved_wo = {}
-      dash_wins = {}
-      live_wo = {}
-      origin_wo = nil
-      pending_split_wo = nil
-      pcall(vim.api.nvim_del_augroup_by_id, group)
+      -- Keep BufWinEnter alive until the replacement buffer has restored window options.
+      vim.schedule(function()
+        for w in pairs(dash_wins) do
+          if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == buf then
+            restore_window_opts(w)
+          else
+            dash_wins[w] = nil
+          end
+        end
+        pcall(vim.api.nvim_del_augroup_by_id, group)
+      end)
     end,
   })
   vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, { group = group, callback = render })
@@ -492,6 +422,7 @@ local function attach()
 end
 
 function M.setup()
+  normal_wo = read_wo(vim.api.nvim_get_current_win())
   setup_highlights()
   vim.api.nvim_create_autocmd("VimEnter", {
     group = vim.api.nvim_create_augroup("dotfiles.dashboard.enter", { clear = true }),

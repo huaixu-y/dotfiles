@@ -15,14 +15,18 @@ kitty/themes/mocha.conf            -> ~/.config/kitty/themes/mocha.conf
 nushell/config.nu                  -> ~/.config/nushell/config.nu
 nushell/env.nu                     -> ~/.config/nushell/env.nu
 nvim/init.lua                      -> ~/.config/nvim/init.lua
-nvim/lua/dashboard/init.lua        -> ~/.config/nvim/lua/dashboard/init.lua
-nvim/lua/dashboard/picker.lua      -> ~/.config/nvim/lua/dashboard/picker.lua
-nvim/lua/dashboard/search.lua      -> ~/.config/nvim/lua/dashboard/search.lua
+nvim/lua/config/autocmds.lua       -> ~/.config/nvim/lua/config/autocmds.lua
+nvim/lua/config/keymaps.lua        -> ~/.config/nvim/lua/config/keymaps.lua
 nvim/lua/config/options.lua        -> ~/.config/nvim/lua/config/options.lua
 nvim/lua/config/plugins.lua        -> ~/.config/nvim/lua/config/plugins.lua
 nvim/lua/config/lsp/init.lua       -> ~/.config/nvim/lua/config/lsp/init.lua
 nvim/lua/config/lsp/completion.lua -> ~/.config/nvim/lua/config/lsp/completion.lua
 nvim/lua/config/lsp/keymaps.lua    -> ~/.config/nvim/lua/config/lsp/keymaps.lua
+nvim/lua/dashboard/init.lua        -> ~/.config/nvim/lua/dashboard/init.lua
+nvim/lua/picker/init.lua           -> ~/.config/nvim/lua/picker/init.lua
+nvim/lua/picker/ui.lua             -> ~/.config/nvim/lua/picker/ui.lua
+nvim/lua/picker/search.lua         -> ~/.config/nvim/lua/picker/search.lua
+nvim/lua/util.lua                  -> ~/.config/nvim/lua/util.lua
 nvim/lsp/pyright.lua               -> ~/.config/nvim/lsp/pyright.lua
 nvim/lsp/rust_analyzer.lua         -> ~/.config/nvim/lsp/rust_analyzer.lua
 nvim/lsp/clangd.lua                -> ~/.config/nvim/lsp/clangd.lua
@@ -37,7 +41,7 @@ yazi/catppuccin-mocha.tmTheme      -> ~/.config/yazi/catppuccin-mocha.tmTheme
 - **Nushell** — secondary shell, after fish in the tmux auto-detect order. `config.nu` initializes the Starship prompt, hides the banner, aliases `ft` to `fastfetch` and `vim` to `nvim`, and sources `~/.cargo/env.nu`. `env.nu` sets `$env.EDITOR` to `nvim` when it is installed.
 - **tmux** — prefix `C-Space`, default shell auto-detected at server start (fish → nu → zsh, falling back to `/bin/sh`), mouse on, 1-based indexing, extended keys (CSI-u), `allow-passthrough` for Yazi image previews (Kitty protocol), Alt-hjkl pane navigation, vi copy mode piping to `wl-copy`, 10ms escape-time, 10000-line scrollback, and `display-popup` bindings (`C-p` shell, `g` lazygit, `v` nvim, `/` command menu) at 90% size. True color (`*:RGB` terminal feature) and focus events are enabled.
 - **Helix** — `catppuccin_mocha` theme, relative line numbers, mouse disabled, cursor shapes per mode, soft-wrap enabled with the wrap indicator hidden.
-- **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`. LSP for Python (`pyright`), Rust (`rust_analyzer`) and C/C++ (`clangd`): per-server configs live in `lsp/<server>.lua` and are enabled via built-in `vim.lsp.enable` (no `nvim-lspconfig`). Built-in auto-completion (`vim.lsp.completion`): triggers on server trigger characters, from the 2nd keyword character of a word, and manually via `<C-Space>` (`C-Space C-Space` in tmux via its `C-Space` prefix and `send-prefix`); `Tab`/`S-Tab` cycle items or jump between active snippet placeholders, `Enter` confirms. Buffer-local LSP keybindings (`gd`, `gD`, `<leader>ld` diagnostics, and `<leader>lf` normal/visual format when the server supports the respective method; leader is Space). Hybrid relative line numbers. Indentation: 4 spaces. A hand-written start page (`lua/dashboard/`, no plugin) in the empty buffer on a bare `nvim` launch: centred banner with a mauve→blue gradient, cwd/version line, and a menu (`n` new file, `f` find file, `r` recent files, `c` open config, `q` quit); skips when files, `-c`/`+cmd` or a session are given, and `let g:dotfiles_dashboard_skip = 1` disables it. File search is asynchronous (cancelled on leaving the start page or closing its window), using fd, ripgrep, or Git with a dependency-free fallback and no result-count cap. Find and recent files share a centered Catppuccin floating picker with file icons, a live filter input (selection resets to the top match on query change), and rendering limited to visible rows.
+- **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`. LSP for Python (`pyright`), Rust (`rust_analyzer`) and C/C++ (`clangd`): per-server configs live in `lsp/<server>.lua` and are enabled via built-in `vim.lsp.enable` (no `nvim-lspconfig`). Built-in auto-completion (`vim.lsp.completion`): triggers on server trigger characters, from the 2nd ASCII keyword character of a word (60ms debounce), and manually via `<C-Space>` (`C-Space C-Space` in tmux via its `C-Space` prefix and `send-prefix`); the completion popup uses Neovim's default keys (`<C-y>` accepts, `<C-n>`/`<C-p>` or arrows select, `<C-e>` closes, and `<Tab>`/`<S-Tab>` jump active snippet placeholders; no custom `Tab`/`Enter` mappings). Buffer-local LSP keybindings (`gd`, `gD`, `<leader>ld` diagnostic float, `<leader>lq` buffer diagnostic list, `<leader>lQ` project diagnostic quickfix list, and `<leader>lf` normal/visual format with a 3s timeout when the server supports the respective method (block selections format the covered line range; leader is Space)); Neovim's built-in `grn`, `gra`, `grr`, `gri`, `grt`, `gO`, `K`, `<C-s>`, `[d`/`]d`, and `[b`/`]b` also work. LSP buffer keymaps track the capabilities of the remaining attached clients; when the last completion client detaches, `<C-Space>` completion and the keyword-trigger autocmd are also removed. Global keybindings: `<leader>ff` find files and `<leader>fr` recent files from any buffer (same picker as the start page), visual `<`/`>` indent and keep selection, `<Esc>` in normal mode clears search highlight (`hlsearch` on), and `<Esc><Esc>` in terminal mode exits to normal mode. Hybrid relative line numbers, `cursorline`, `splitkeep=screen`, `updatetime=250`, and `scrolloff`/`sidescrolloff=8`. Editing QoL autocmds highlight yanked text (`TextYankPost`) and close `help`/`qf`/`man` windows with `q`. Indentation: 4 spaces with `expandtab` and no `smartindent`; Lua defaults to 2 spaces via a `FileType` setting (project `.editorconfig` files can still override it via Neovim's built-in EditorConfig). A hand-written start page (`lua/dashboard/init.lua`, no plugin) in the empty buffer on a bare `nvim` launch: centred banner with a mauve→blue gradient, cwd/version line, and a menu (`n` new file, `f` find file, `r` recent files, `c` open config, `q` quit); skips when files, `-c`/`+cmd` or a session are given, and `let g:dotfiles_dashboard_skip = 1` disables it. Its windows use fixed chrome-less window options and restore the configured global defaults on buffer switch, splits, or buffer wipe. File search is asynchronous (`lua/picker/search.lua`), restarts if invoked again while running, is cancelled when the originating window/buffer leaves (or on leaving the start page), and uses fd, ripgrep, or Git with a dependency-free fallback and no result-count cap. The shared floating picker (`lua/picker/ui.lua`, string helpers in `lua/util.lua`) has file icons, a live fuzzy filter input (whitespace-separated subsequence tokens ranked by exact substring matches, file-name hits, compact runs, and shorter paths; selection resets to the top match on query change), and rendering limited to visible rows.
 - **fastfetch** — JSONC module list with the official JSON schema referenced via `$schema`.
 - **Yazi** — Catppuccin Mocha theme (vendored from [catppuccin/yazi](https://github.com/catppuccin/yazi), lavender accent) with the matching syntax-highlighting theme from [catppuccin/bat](https://github.com/catppuccin/bat).
 - **Ghostty** — Cascadia Code NF (Nerd Font), `fish` as the shell, background blur with 0.85 opacity (compositor support required), and the Catppuccin Mocha theme.
@@ -50,7 +54,7 @@ Editors share the **Catppuccin** (Mocha) theme.
 - fish, Nushell, Starship, tmux, Neovim ≥ 0.13, fastfetch, Ghostty or Kitty
 - LSP servers on `PATH`: `pyright-langserver`, `rust-analyzer`, `clangd`
 - Wayland clipboard: `wl-copy` (for tmux copy mode)
-- Optional: Yazi (tmux command-menu entry and image previews via tmux `allow-passthrough`); fd or ripgrep for faster Dashboard file searches; btop and lazygit for tmux popups
+- Optional: Yazi (tmux command-menu entry and image previews via tmux `allow-passthrough`); fd or ripgrep for faster file searches; btop and lazygit for tmux popups
 
 ## Installation
 
@@ -95,7 +99,7 @@ Notes:
 - Nushell: start a new `nu` session or `source` the file
 - fish: `fish -n ~/.config/fish/config.fish` (syntax check) or start a new `fish` session
 - Helix: `hx --health`
-- Neovim: `nvim --headless -u NONE '+lua for _, f in ipairs(vim.fn.glob("nvim/**/*.lua", false, true)) do assert(loadfile(f)) end' +qa` (syntax check)
+- Neovim: `nvim --headless -u NONE '+lua for _, f in ipairs(vim.fn.glob("nvim/**/*.lua", false, true)) do assert(loadfile(f)) end' +qa` (syntax check); full config load smoke test (run from repo root): `nvim --headless -i NONE --cmd 'lua vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/nvim")' -u nvim/init.lua '+lua assert(vim.g.mapleader == " " and vim.bo.tabstop == 4)' '+qa!' </dev/null`
 - fastfetch: run `fastfetch`
 - Ghostty: `ghostty +validate-config --config-file=ghostty/config`
 

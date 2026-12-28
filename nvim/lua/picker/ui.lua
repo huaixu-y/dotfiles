@@ -1,7 +1,9 @@
--- Floating UI components for the start page: single-line prompt and filtered file picker.
+-- Floating UI components: single-line prompt and filtered file picker.
+local util = require("util")
+
 local M = {}
 
-local ns = vim.api.nvim_create_namespace("dotfiles.dashboard.picker")
+local ns = vim.api.nvim_create_namespace("dotfiles.picker")
 
 local PICKER_HEIGHT = 15
 
@@ -9,50 +11,9 @@ local function edit(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
--- Keep the informative tail when a label does not fit.
-local function truncate_tail(text, width)
-  if vim.fn.strdisplaywidth(text) <= width then
-    return text
-  end
-  if width <= 1 then
-    return "…"
-  end
-  local max_width = width - 1
-  local chars = vim.fn.strchars(text)
-  local lo, hi = 0, chars
-  while lo < hi do
-    local mid = math.floor((lo + hi) / 2)
-    if vim.fn.strdisplaywidth(vim.fn.strcharpart(text, mid)) <= max_width then
-      hi = mid
-    else
-      lo = mid + 1
-    end
-  end
-  return "…" .. vim.fn.strcharpart(text, lo)
-end
-
-local function truncate_head(text, width)
-  if width <= 0 then
-    return ""
-  end
-  if vim.fn.strdisplaywidth(text) <= width then
-    return text
-  end
-  local count = math.max(0, vim.fn.strchars(text) - 1)
-  while count > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, count)) > width - 1 do
-    count = count - 1
-  end
-  return vim.fn.strcharpart(text, 0, count) .. "…"
-end
-
-local function display_path(path)
-  local text = vim.fn.fnamemodify(path, ":~")
-  return text:gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t"):gsub("%c", "?")
-end
-
-M.truncate_tail = truncate_tail
-M.truncate_head = truncate_head
-M.display_path = display_path
+local truncate_tail = util.truncate_tail
+local truncate_head = util.truncate_head
+local display_path = util.display_path
 
 local function chunks_width(chunks)
   local width = 0
@@ -260,13 +221,72 @@ local function file_icon(path)
   return icon, highlight
 end
 
-local function matches_filter(lower_path, tokens)
-  for _, token in ipairs(tokens) do
-    if not lower_path:find(token, 1, true) then
-      return false
+-- Greedy subsequence score; consecutive runs and path/word boundaries score higher.
+local function fuzzy_score(text, token)
+  if #token == 0 then
+    return 0
+  end
+  if #token > #text then
+    return nil
+  end
+
+  local score, prev, ti = 0, nil, 1
+  for pi = 1, #text do
+    if text:byte(pi) == token:byte(ti) then
+      if prev then
+        if pi == prev + 1 then
+          score = score + 8
+        else
+          score = score - math.min(pi - prev - 1, 20)
+        end
+      end
+      local boundary = pi == 1 and "/" or text:sub(pi - 1, pi - 1)
+      if boundary:match("[/_%-%.]") then
+        score = score + 6
+      end
+      score = score + 1
+      prev = pi
+      ti = ti + 1
+      if ti > #token then
+        return score
+      end
     end
   end
-  return true
+  return nil
+end
+
+local function token_score(lower_path, lower_name, token)
+  local path_score = fuzzy_score(lower_path, token)
+  local name_score = fuzzy_score(lower_name, token)
+  if not path_score and not name_score then
+    return nil
+  end
+  local score = path_score or 0
+  if name_score and name_score + 30 > score then
+    score = name_score + 30 -- prefer file name matches without penalizing a good boundary run
+  end
+  if lower_path:find(token, 1, true) then
+    score = score + 20 -- exact substring beats a scattered fuzzy match
+    if lower_name:find(token, 1, true) then
+      score = score + 30
+    end
+  end
+  return score
+end
+
+local function score_match(lower_path, lower_name, tokens)
+  if #tokens == 0 then
+    return 0
+  end
+  local total = 0
+  for _, token in ipairs(tokens) do
+    local score = token_score(lower_path, lower_name, token)
+    if not score then
+      return nil
+    end
+    total = total + score
+  end
+  return total - #lower_name * 0.2 - #lower_path * 0.01 -- shorter name/path breaks ties
 end
 
 function M.pick(files, title, on_choice)
@@ -278,9 +298,10 @@ function M.pick(files, title, on_choice)
   local list_buf = vim.api.nvim_create_buf(false, true)
   vim.bo[list_buf].bufhidden = "wipe"
   local filtered = {}
-  local lower_files = {}
+  local lower_files, lower_names = {}, {}
   for i, path in ipairs(files) do
     lower_files[i] = path:lower()
+    lower_names[i] = (path:match("([^/]+)$") or path):lower()
   end
   local list_win, prompt = nil, nil
   local displayed_count = #files
@@ -359,11 +380,22 @@ function M.pick(files, title, on_choice)
       for token in query:lower():gmatch("%S+") do
         tokens[#tokens + 1] = token
       end
-      filtered = {}
+      local ranked = {}
       for i, lower_path in ipairs(lower_files) do
-        if matches_filter(lower_path, tokens) then
-          filtered[#filtered + 1] = files[i]
+        local score = score_match(lower_path, lower_names[i], tokens)
+        if score then
+          ranked[#ranked + 1] = { index = i, score = score }
         end
+      end
+      table.sort(ranked, function(a, b)
+        if a.score ~= b.score then
+          return a.score > b.score
+        end
+        return a.index < b.index
+      end)
+      filtered = {}
+      for i, item in ipairs(ranked) do
+        filtered[i] = files[item.index]
       end
       last_query = query
     end

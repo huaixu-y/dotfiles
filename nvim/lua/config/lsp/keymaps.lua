@@ -1,24 +1,121 @@
 local M = {}
 
-function M.attach(client, buf)
-  if not client then
-    return
+local installed_maps = {}
+
+local function format_buffer(buf)
+  vim.lsp.buf.format({ bufnr = buf, timeout_ms = 3000 })
+end
+
+local function format_selection(buf)
+  local range
+  local mode = vim.api.nvim_get_mode().mode
+  if mode == "V" or mode == "\22" then
+    -- LSP ranges are contiguous, so block selections format the covered line span.
+    local start_row, end_row = vim.fn.line("v"), vim.fn.line(".")
+    if start_row > end_row then
+      start_row, end_row = end_row, start_row
+    end
+    range = { start = { start_row, 0 }, ["end"] = { end_row, -1 } }
+  end
+  vim.lsp.buf.format({ bufnr = buf, timeout_ms = 3000, range = range })
+end
+
+local function sync_maps(buf)
+  local clients = vim.api.nvim_buf_is_valid(buf) and vim.lsp.get_clients({ bufnr = buf }) or {}
+  local installed = installed_maps[buf] or {}
+
+  local function supports_any(method)
+    for _, client in ipairs(clients) do
+      if client:supports_method(method, buf) then
+        return true
+      end
+    end
+    return false
   end
 
-  -- gd/gD are not built-in defaults (those are the gr* maps); e.g. pyright has no formatting capability
-  if client:supports_method("textDocument/definition", buf) then
-    vim.keymap.set("n", "gd", vim.lsp.buf.definition, { buf = buf, desc = "LSP definition" })
+  local specs = {
+    { mode = "n", lhs = "gd", rhs = vim.lsp.buf.definition, method = "textDocument/definition", desc = "LSP definition" },
+    { mode = "n", lhs = "gD", rhs = vim.lsp.buf.declaration, method = "textDocument/declaration", desc = "LSP declaration" },
+    {
+      mode = "n",
+      lhs = "<leader>lf",
+      rhs = function() format_buffer(buf) end,
+      method = "textDocument/formatting",
+      desc = "LSP format buffer",
+    },
+    {
+      mode = "x",
+      lhs = "<leader>lf",
+      rhs = function() format_selection(buf) end,
+      method = "textDocument/rangeFormatting",
+      desc = "LSP format selection",
+    },
+    { mode = "n", lhs = "<leader>ld", rhs = vim.diagnostic.open_float, desc = "Open diagnostic float" },
+    {
+      mode = "n",
+      lhs = "<leader>lq",
+      rhs = function()
+        vim.diagnostic.setloclist({ open = true })
+      end,
+      desc = "Buffer diagnostics list",
+    },
+    {
+      mode = "n",
+      lhs = "<leader>lQ",
+      rhs = function()
+        vim.diagnostic.setqflist({ open = true })
+      end,
+      desc = "Project diagnostics list",
+    },
+  }
+
+  local desired = {}
+  if #clients > 0 then
+    for _, spec in ipairs(specs) do
+      if not spec.method or supports_any(spec.method) then
+        desired[spec.mode .. " " .. spec.lhs] = spec
+      end
+    end
   end
-  if client:supports_method("textDocument/declaration", buf) then
-    vim.keymap.set("n", "gD", vim.lsp.buf.declaration, { buf = buf, desc = "LSP declaration" })
+
+  for key, map in pairs(installed) do
+    if not desired[key] and vim.api.nvim_buf_is_valid(buf) then
+      pcall(vim.keymap.del, map.mode, map.lhs, { buf = buf })
+    end
   end
-  if client:supports_method("textDocument/formatting", buf) then
-    vim.keymap.set("n", "<leader>lf", vim.lsp.buf.format, { buf = buf, desc = "LSP format buffer" })
+
+  local next_installed = {}
+  for key, spec in pairs(desired) do
+    if not installed[key] and vim.api.nvim_buf_is_valid(buf) then
+      vim.keymap.set(spec.mode, spec.lhs, spec.rhs, { buf = buf, desc = spec.desc })
+    end
+    next_installed[key] = { mode = spec.mode, lhs = spec.lhs }
   end
-  if client:supports_method("textDocument/rangeFormatting", buf) then
-    vim.keymap.set("x", "<leader>lf", vim.lsp.buf.format, { buf = buf, desc = "LSP format selection" })
+  if next(next_installed) then
+    installed_maps[buf] = next_installed
+  else
+    installed_maps[buf] = nil
   end
-  vim.keymap.set("n", "<leader>ld", vim.diagnostic.open_float, { buf = buf, desc = "Open diagnostic float" })
+end
+
+function M.attach(client, buf)
+  if client then
+    sync_maps(buf)
+  end
+end
+
+function M.sync(buf)
+  sync_maps(buf)
+end
+
+function M.detach(buf)
+  local maps = installed_maps[buf]
+  installed_maps[buf] = nil
+  if maps and vim.api.nvim_buf_is_valid(buf) then
+    for _, map in pairs(maps) do
+      pcall(vim.keymap.del, map.mode, map.lhs, { buf = buf })
+    end
+  end
 end
 
 return M

@@ -7,6 +7,15 @@ for _, name in ipairs(IGNORED_DIRS) do
   IGNORED_DIR_SET[name] = true
 end
 
+local function in_ignored_dir(path)
+  for dir in path:gmatch("([^/]+)/") do
+    if IGNORED_DIR_SET[dir] then
+      return true
+    end
+  end
+  return false
+end
+
 local running = false
 local generation = 0
 local job, origin_win, origin_buf, group
@@ -62,7 +71,8 @@ end
 -- on_done(cwd, files) runs on the main loop with sorted relative paths.
 function M.find_files(on_done)
   if running then
-    return
+    -- Restart an in-flight search instead of silently dropping the new request.
+    M.cancel()
   end
 
   local cwd = vim.fn.getcwd()
@@ -74,7 +84,7 @@ function M.find_files(on_done)
   local token = generation
   running = true
 
-  group = vim.api.nvim_create_augroup("dotfiles.dashboard.search", { clear = true })
+  group = vim.api.nvim_create_augroup("dotfiles.picker.search", { clear = true })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     pattern = tostring(origin_win),
@@ -141,7 +151,9 @@ function M.find_files(on_done)
         if path:sub(1, 2) == "./" then
           path = path:sub(3)
         end
-        files[#files + 1] = path
+        if not in_ignored_dir(path) then
+          files[#files + 1] = path
+        end
       end
     end
     vim.schedule(function()
