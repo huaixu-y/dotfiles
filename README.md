@@ -5,20 +5,30 @@ Personal dotfiles for a terminal-based Linux (Wayland) workflow. Each top-level 
 ## Structure
 
 ```
-fastfetch/config.jsonc   -> ~/.config/fastfetch/config.jsonc
-fish/config.fish         -> ~/.config/fish/config.fish
-fish/completions/*.fish  -> ~/.config/fish/completions/*.fish
-ghostty/config           -> ~/.config/ghostty/config
-helix/config.toml        -> ~/.config/helix/config.toml
-kitty/kitty.conf         -> ~/.config/kitty/kitty.conf
-kitty/themes/mocha.conf  -> ~/.config/kitty/themes/mocha.conf
-nushell/config.nu        -> ~/.config/nushell/config.nu
-nushell/env.nu           -> ~/.config/nushell/env.nu
-nvim/init.lua            -> ~/.config/nvim/init.lua
-nvim/lua/dashboard.lua   -> ~/.config/nvim/lua/dashboard.lua
-tmux/tmux.conf           -> ~/.config/tmux/tmux.conf
-yazi/theme.toml          -> ~/.config/yazi/theme.toml
-yazi/catppuccin-mocha.tmTheme -> ~/.config/yazi/catppuccin-mocha.tmTheme
+fastfetch/config.jsonc             -> ~/.config/fastfetch/config.jsonc
+fish/config.fish                   -> ~/.config/fish/config.fish
+fish/completions/*.fish            -> ~/.config/fish/completions/*.fish
+ghostty/config                     -> ~/.config/ghostty/config
+helix/config.toml                  -> ~/.config/helix/config.toml
+kitty/kitty.conf                   -> ~/.config/kitty/kitty.conf
+kitty/themes/mocha.conf            -> ~/.config/kitty/themes/mocha.conf
+nushell/config.nu                  -> ~/.config/nushell/config.nu
+nushell/env.nu                     -> ~/.config/nushell/env.nu
+nvim/init.lua                      -> ~/.config/nvim/init.lua
+nvim/lua/dashboard/init.lua        -> ~/.config/nvim/lua/dashboard/init.lua
+nvim/lua/dashboard/picker.lua      -> ~/.config/nvim/lua/dashboard/picker.lua
+nvim/lua/dashboard/search.lua      -> ~/.config/nvim/lua/dashboard/search.lua
+nvim/lua/config/options.lua        -> ~/.config/nvim/lua/config/options.lua
+nvim/lua/config/plugins.lua        -> ~/.config/nvim/lua/config/plugins.lua
+nvim/lua/config/lsp/init.lua       -> ~/.config/nvim/lua/config/lsp/init.lua
+nvim/lua/config/lsp/completion.lua -> ~/.config/nvim/lua/config/lsp/completion.lua
+nvim/lua/config/lsp/keymaps.lua    -> ~/.config/nvim/lua/config/lsp/keymaps.lua
+nvim/lsp/pyright.lua               -> ~/.config/nvim/lsp/pyright.lua
+nvim/lsp/rust_analyzer.lua         -> ~/.config/nvim/lsp/rust_analyzer.lua
+nvim/lsp/clangd.lua                -> ~/.config/nvim/lsp/clangd.lua
+tmux/tmux.conf                     -> ~/.config/tmux/tmux.conf
+yazi/theme.toml                    -> ~/.config/yazi/theme.toml
+yazi/catppuccin-mocha.tmTheme      -> ~/.config/yazi/catppuccin-mocha.tmTheme
 ```
 
 ## Tools
@@ -27,7 +37,7 @@ yazi/catppuccin-mocha.tmTheme -> ~/.config/yazi/catppuccin-mocha.tmTheme
 - **Nushell** — secondary shell, after fish in the tmux auto-detect order. `config.nu` initializes the Starship prompt, hides the banner, aliases `ft` to `fastfetch` and `vim` to `nvim`, and sources `~/.cargo/env.nu`. `env.nu` sets `$env.EDITOR` to `nvim` when it is installed.
 - **tmux** — prefix `C-Space`, default shell auto-detected at server start (fish → nu → zsh, falling back to `/bin/sh`), mouse on, 1-based indexing, extended keys (CSI-u), `allow-passthrough` for Yazi image previews (Kitty protocol), Alt-hjkl pane navigation, vi copy mode piping to `wl-copy`, 10ms escape-time, 10000-line scrollback, and `display-popup` bindings (`C-p` shell, `g` lazygit, `v` nvim, `/` command menu) at 90% size. True color (`*:RGB` terminal feature) and focus events are enabled.
 - **Helix** — `catppuccin_mocha` theme, relative line numbers, mouse disabled, cursor shapes per mode, soft-wrap enabled with the wrap indicator hidden.
-- **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`. LSP for Python (`pyright`), Rust (`rust_analyzer`) and C/C++ (`clangd`) via built-in `vim.lsp.config`/`vim.lsp.enable` (no `nvim-lspconfig`). Built-in auto-completion (`vim.lsp.completion`): triggers on server trigger characters and from the 2nd keyword character of a word; `Tab`/`S-Tab` cycle items, `Enter` confirms. Buffer-local LSP keybindings (`gd`, `gD`, `<leader>lf` format, `<leader>ld` diagnostics; leader is Space). Hybrid relative line numbers. Indentation: 4 spaces. A hand-written start page (`lua/dashboard.lua`, no plugin) in the empty buffer on a bare `nvim` launch: centred banner with a mauve→blue gradient, cwd/version line, and a menu (`n` new file, `f` find file, `r` recent files, `c` open config, `q` quit); skips when files, `-c`/`+cmd` or a session are given, and `let g:dotfiles_dashboard_skip = 1` disables it. File search is asynchronous, using fd, ripgrep, or Git with a dependency-free fallback. Find and recent files share a centered Catppuccin floating picker with file icons and a live filter input.
+- **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`. LSP for Python (`pyright`), Rust (`rust_analyzer`) and C/C++ (`clangd`): per-server configs live in `lsp/<server>.lua` and are enabled via built-in `vim.lsp.enable` (no `nvim-lspconfig`). Built-in auto-completion (`vim.lsp.completion`): triggers on server trigger characters, from the 2nd keyword character of a word, and manually via `<C-Space>` (`C-Space C-Space` in tmux via its `C-Space` prefix and `send-prefix`); `Tab`/`S-Tab` cycle items or jump between active snippet placeholders, `Enter` confirms. Buffer-local LSP keybindings (`gd`, `gD`, `<leader>ld` diagnostics, and `<leader>lf` normal/visual format when the server supports the respective method; leader is Space). Hybrid relative line numbers. Indentation: 4 spaces. A hand-written start page (`lua/dashboard/`, no plugin) in the empty buffer on a bare `nvim` launch: centred banner with a mauve→blue gradient, cwd/version line, and a menu (`n` new file, `f` find file, `r` recent files, `c` open config, `q` quit); skips when files, `-c`/`+cmd` or a session are given, and `let g:dotfiles_dashboard_skip = 1` disables it. File search is asynchronous (cancelled on leaving the start page or closing its window), using fd, ripgrep, or Git with a dependency-free fallback and no result-count cap. Find and recent files share a centered Catppuccin floating picker with file icons, a live filter input (selection resets to the top match on query change), and rendering limited to visible rows.
 - **fastfetch** — JSONC module list with the official JSON schema referenced via `$schema`.
 - **Yazi** — Catppuccin Mocha theme (vendored from [catppuccin/yazi](https://github.com/catppuccin/yazi), lavender accent) with the matching syntax-highlighting theme from [catppuccin/bat](https://github.com/catppuccin/bat).
 - **Ghostty** — Cascadia Code NF (Nerd Font), `fish` as the shell, background blur with 0.85 opacity (compositor support required), and the Catppuccin Mocha theme.
@@ -85,7 +95,7 @@ Notes:
 - Nushell: start a new `nu` session or `source` the file
 - fish: `fish -n ~/.config/fish/config.fish` (syntax check) or start a new `fish` session
 - Helix: `hx --health`
-- Neovim: `nvim --headless -u NONE '+lua assert(loadfile("nvim/init.lua"))' +qa` (syntax check)
+- Neovim: `nvim --headless -u NONE '+lua for _, f in ipairs(vim.fn.glob("nvim/**/*.lua", false, true)) do assert(loadfile(f)) end' +qa` (syntax check)
 - fastfetch: run `fastfetch`
 - Ghostty: `ghostty +validate-config --config-file=ghostty/config`
 
