@@ -34,8 +34,20 @@ local function sync_maps(buf)
   end
 
   local specs = {
-    { mode = "n", lhs = "gd", rhs = vim.lsp.buf.definition, method = "textDocument/definition", desc = "LSP definition" },
-    { mode = "n", lhs = "gD", rhs = vim.lsp.buf.declaration, method = "textDocument/declaration", desc = "LSP declaration" },
+    {
+      mode = "n",
+      lhs = "gd",
+      rhs = vim.lsp.buf.definition,
+      method = "textDocument/definition",
+      desc = "LSP definition",
+    },
+    {
+      mode = "n",
+      lhs = "gD",
+      rhs = vim.lsp.buf.declaration,
+      method = "textDocument/declaration",
+      desc = "LSP declaration",
+    },
     {
       mode = "n",
       lhs = "<leader>lf",

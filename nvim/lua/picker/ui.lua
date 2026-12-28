@@ -23,12 +23,8 @@ local function chunks_width(chunks)
   return width
 end
 
-local function adaptive_title(icon, label, width)
-  local title = " " .. icon .. " " .. label .. " "
-  if vim.fn.strdisplaywidth(title) <= width then
-    return title
-  end
-  title = " " .. label .. " "
+local function adaptive_title(label, width)
+  local title = " " .. label .. " "
   return vim.fn.strdisplaywidth(title) <= width and title or ""
 end
 
@@ -160,7 +156,7 @@ function M.new_file()
 
   local function layout()
     local width = math.max(1, math.min(60, math.floor(vim.o.columns * 0.65), vim.o.columns - 4))
-    local title = adaptive_title("󰈅", "New file", width)
+    local title = adaptive_title("New file", width)
     return {
       relative = "editor",
       row = math.max(0, math.floor((vim.o.lines - 5) / 2)),
@@ -194,31 +190,6 @@ function M.new_file()
 
   vim.keymap.set({ "i", "n" }, "<CR>", confirm, { buf = input.buf, nowait = true, silent = true })
   vim.cmd("startinsert!")
-end
-
-local FILE_ICONS = {
-  c = "", cpp = "", css = "", fish = "", go = "", h = "",
-  html = "", js = "", json = "", jsonc = "", lua = "", md = "󰂺",
-  nu = "", py = "", rs = "", sh = "", toml = "", ts = "",
-  tsx = "", xml = "󰗀", yaml = "", yml = "",
-}
-
-local CODE_EXTENSIONS = {
-  c = true, cpp = true, fish = true, go = true, h = true, js = true,
-  lua = true, nu = true, py = true, rs = true, sh = true, ts = true, tsx = true,
-}
-local MARKUP_EXTENSIONS = { css = true, html = true, md = true, xml = true }
-local CONFIG_EXTENSIONS = { json = true, jsonc = true, toml = true, yaml = true, yml = true }
-
-local function file_icon(path)
-  local extension = path:match("%.([^.]+)$")
-  extension = extension and extension:lower() or ""
-  local icon = FILE_ICONS[extension] or "󰈔"
-  local highlight = CODE_EXTENSIONS[extension] and "DotfilesDashboardPickerIconCode"
-    or (MARKUP_EXTENSIONS[extension] and "DotfilesDashboardPickerIconMarkup")
-    or (CONFIG_EXTENSIONS[extension] and "DotfilesDashboardPickerIconConfig")
-    or "DotfilesDashboardPickerIcon"
-  return icon, highlight
 end
 
 -- Greedy subsequence score; consecutive runs and path/word boundaries score higher.
@@ -351,7 +322,7 @@ function M.pick(files, title, on_choice)
       width = width,
       height = 1,
       border = border,
-      title = bordered and adaptive_title("󰍉", title, width) or "",
+      title = bordered and adaptive_title(title, width) or "",
       title_pos = "center",
       zindex = 61,
     }, {
@@ -426,12 +397,10 @@ function M.pick(files, title, on_choice)
     for idx = first_row, last_visible do
       local path = filtered[idx]
       local row = #lines
-      local icon, icon_highlight = file_icon(path)
-      local path_width = math.max(1, width - vim.fn.strdisplaywidth(icon) - 3)
+      local path_width = math.max(1, width - 2)
       local display = truncate_tail(display_path(path), path_width)
-      lines[#lines + 1] = " " .. icon .. " " .. display .. " "
-      local path_col = #icon + 2
-      marks[#marks + 1] = { row = row, col = 1, stop = #icon + 1, hl = icon_highlight }
+      lines[#lines + 1] = " " .. display .. " "
+      local path_col = 1
       local slash = display:match("^.*()/")
       if slash then
         marks[#marks + 1] = {

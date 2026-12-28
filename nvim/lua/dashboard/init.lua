@@ -82,10 +82,6 @@ local function setup_highlights()
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerTitle", { fg = pal.mauve, bg = pal.base, bold = true })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerFooter", { fg = pal.overlay1, bg = pal.base })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerSelection", { bg = pal.surface0, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerIcon", { fg = pal.lavender })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerIconCode", { fg = pal.blue })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerIconMarkup", { fg = pal.peach })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerIconConfig", { fg = pal.yellow })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerDirectory", { fg = pal.overlay1 })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerPath", { fg = pal.text, bold = true })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerCount", { fg = pal.teal, bg = pal.base, bold = true })
@@ -98,8 +94,20 @@ end
 local menu = {
   { icon = "󰈅", label = "New file", key = "n", action = file_picker.new_file, hl = "DotfilesDashboardIcon" },
   { icon = "󰍉", label = "Find file", key = "f", action = file_picker.find_files, hl = "DotfilesDashboardFindIcon" },
-  { icon = "󰋚", label = "Recent files", key = "r", action = file_picker.recent_files, hl = "DotfilesDashboardRecentIcon" },
-  { icon = "󰒓", label = "Open config", key = "c", action = function() edit(vim.fn.stdpath("config") .. "/init.lua") end, hl = "DotfilesDashboardConfigIcon" },
+  {
+    icon = "󰋚",
+    label = "Recent files",
+    key = "r",
+    action = file_picker.recent_files,
+    hl = "DotfilesDashboardRecentIcon",
+  },
+  {
+    icon = "󰒓",
+    label = "Open config",
+    key = "c",
+    action = function() edit(vim.fn.stdpath("config") .. "/init.lua") end,
+    hl = "DotfilesDashboardConfigIcon",
+  },
   { icon = "󰐥", label = "Quit", key = "q", action = function() vim.cmd.quit() end, hl = "DotfilesDashboardMutedIcon" },
 }
 
@@ -272,7 +280,9 @@ local function render()
   pcall(vim.api.nvim_win_set_cursor, win, { math.min(top + 1, #lines), 0 })
 end
 
-local WINDOW_OPTS = { "number", "relativenumber", "signcolumn", "foldcolumn", "wrap", "list", "spell", "cursorline", "fillchars" }
+local WINDOW_OPTS = {
+  "number", "relativenumber", "signcolumn", "foldcolumn", "wrap", "list", "spell", "cursorline", "fillchars",
+}
 local DASH_WO = {
   number = false,
   relativenumber = false,
