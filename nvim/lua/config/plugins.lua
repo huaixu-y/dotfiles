@@ -1,9 +1,13 @@
 local M = {}
 
 function M.setup()
-  vim.pack.add({ { src = "https://github.com/catppuccin/nvim", name = "catppuccin" } })
-  require("catppuccin").setup({ flavour = "mocha" })
-  vim.cmd.colorscheme("catppuccin")
+  -- Optional theme: fall back to the default colorscheme if install or load fails.
+  local ok_add = pcall(vim.pack.add, { { src = "https://github.com/catppuccin/nvim", name = "catppuccin" } })
+  local ok_mod, catppuccin = pcall(require, "catppuccin")
+  if ok_add and ok_mod then
+    catppuccin.setup({ flavour = "mocha" })
+    pcall(vim.cmd.colorscheme, "catppuccin")
+  end
 end
 
 return M

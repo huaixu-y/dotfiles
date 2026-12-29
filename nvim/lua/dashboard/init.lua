@@ -22,71 +22,6 @@ local truncate_tail = util.truncate_tail
 local truncate_head = util.truncate_head
 local display_path = util.display_path
 
-local function hex_to_rgb(hex)
-  return tonumber(hex:sub(2, 3), 16), tonumber(hex:sub(4, 5), 16), tonumber(hex:sub(6, 7), 16)
-end
-
-local function lerp_hex(from, to, t)
-  local r1, g1, b1 = hex_to_rgb(from)
-  local r2, g2, b2 = hex_to_rgb(to)
-  local function mix(a, b)
-    return math.floor(a + (b - a) * t + 0.5)
-  end
-  return string.format("#%02x%02x%02x", mix(r1, r2), mix(g1, g2), mix(b1, b2))
-end
-
-local function palette()
-  local ok, palettes = pcall(require, "catppuccin.palettes")
-  if ok then
-    local ok_pal, pal = pcall(palettes.get_palette)
-    if ok_pal and pal then
-      return pal
-    end
-  end
-  return {
-    base = "#1e1e2e",
-    mauve = "#cba6f7",
-    blue = "#89b4fa",
-    text = "#cdd6f4",
-    overlay1 = "#7f849c",
-    surface0 = "#313244",
-    surface1 = "#45475a",
-    peach = "#fab387",
-    teal = "#94e2d5",
-    lavender = "#b4befe",
-    yellow = "#f9e2af",
-  }
-end
-
-local function setup_highlights()
-  local pal = palette()
-  for i = 1, #banner do
-    vim.api.nvim_set_hl(0, "DotfilesDashboardBanner" .. i, {
-      fg = lerp_hex(pal.mauve, pal.blue, (i - 1) / (#banner - 1)),
-      bold = true,
-    })
-  end
-  vim.api.nvim_set_hl(0, "DotfilesDashboardSubtitle", { fg = pal.overlay1 })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardVersion", { fg = pal.lavender })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardRule", { fg = pal.surface1 })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardIcon", { fg = pal.peach })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardFindIcon", { fg = pal.blue })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardRecentIcon", { fg = pal.lavender })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardConfigIcon", { fg = pal.teal })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardMutedIcon", { fg = pal.overlay1 })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardLabel", { fg = pal.text })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardKey", { fg = pal.teal, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerNormal", { bg = pal.base })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerBorder", { fg = pal.surface1, bg = pal.base })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerTitle", { fg = pal.mauve, bg = pal.base, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerFooter", { fg = pal.overlay1, bg = pal.base })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerSelection", { bg = pal.surface0, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerDirectory", { fg = pal.overlay1 })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerPath", { fg = pal.text, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerCount", { fg = pal.teal, bg = pal.base, bold = true })
-  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerMatch", { fg = pal.mauve, bold = true })
-end
-
 local function edit(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
@@ -431,16 +366,12 @@ local function attach()
   vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, { group = group, callback = render })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
-    callback = function()
-      setup_highlights()
-      render()
-    end,
+    callback = render,
   })
 end
 
 function M.setup()
   normal_wo = read_wo(vim.api.nvim_get_current_win())
-  setup_highlights()
   vim.api.nvim_create_autocmd("VimEnter", {
     group = vim.api.nvim_create_augroup("dotfiles.dashboard.enter", { clear = true }),
     callback = function()
