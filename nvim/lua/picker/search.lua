@@ -96,18 +96,26 @@ function M.find_files(on_update, opts)
   local token = generation
   running = true
 
+  -- Cancel the job and let the caller close its picker when the origin disappears.
+  local function abort_from_origin()
+    M.cancel()
+    if opts and opts.on_abort then
+      opts.on_abort()
+    end
+  end
+
   group = vim.api.nvim_create_augroup("dotfiles.picker.search", { clear = true })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     pattern = tostring(origin_win),
     once = true,
-    callback = M.cancel,
+    callback = abort_from_origin,
   })
   vim.api.nvim_create_autocmd({ "BufWinLeave", "BufDelete" }, {
     group = group,
     buf = origin_buf,
     once = true,
-    callback = M.cancel,
+    callback = abort_from_origin,
   })
 
   local files = {}

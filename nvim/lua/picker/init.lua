@@ -29,7 +29,15 @@ function M.find_files()
     if handle and not handle.closed then
       handle.set_files(files, done)
     end
-  end, { origin_win = origin_win, origin_buf = origin_buf })
+  end, {
+    origin_win = origin_win,
+    origin_buf = origin_buf,
+    on_abort = function()
+      if handle and not handle.closed then
+        handle.close()
+      end
+    end,
+  })
   return handle
 end
 
