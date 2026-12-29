@@ -85,6 +85,7 @@ local function setup_highlights()
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerDirectory", { fg = pal.overlay1 })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerPath", { fg = pal.text, bold = true })
   vim.api.nvim_set_hl(0, "DotfilesDashboardPickerCount", { fg = pal.teal, bg = pal.base, bold = true })
+  vim.api.nvim_set_hl(0, "DotfilesDashboardPickerMatch", { fg = pal.mauve, bold = true })
 end
 
 local function edit(path)
@@ -392,11 +393,6 @@ local function attach()
         restore_window_opts(args.win)
       end
     end,
-  })
-  vim.api.nvim_create_autocmd({ "BufLeave", "BufWipeout" }, {
-    group = group,
-    buf = buf,
-    callback = file_picker.cancel_search,
   })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,

@@ -1,4 +1,4 @@
--- Asynchronous project file search (fd, rg, git, or a built-in fs_scandir fallback) with cancellation.
+-- Streaming file search (fd, rg, git, or a built-in fs_scandir fallback) with cancellation.
 local M = {}
 
 local IGNORED_DIRS = { ".git", "node_modules", ".venv", "__pycache__", "target" }
@@ -6,6 +6,8 @@ local IGNORED_DIR_SET = {}
 for _, name in ipairs(IGNORED_DIRS) do
   IGNORED_DIR_SET[name] = true
 end
+
+local EMIT_INTERVAL_NS = 60 * 1000 * 1000 -- 60ms batching for UI updates
 
 local function in_ignored_dir(path)
   for dir in path:gmatch("([^/]+)/") do
@@ -20,17 +22,21 @@ local running = false
 local generation = 0
 local job, origin_win, origin_buf, group
 
-function M.cancel()
-  generation = generation + 1
+local function cleanup()
   running = false
+  job = nil
   origin_win, origin_buf = nil, nil
   if group then
     pcall(vim.api.nvim_del_augroup_by_id, group)
     group = nil
   end
-  if job then
-    local proc = job
-    job = nil
+end
+
+function M.cancel()
+  generation = generation + 1
+  local proc = job
+  cleanup()
+  if proc then
     pcall(function() proc:kill(15) end)
   end
 end
@@ -68,18 +74,24 @@ local function build_command(cwd)
   return nil
 end
 
--- on_done(cwd, files) runs on the main loop with sorted relative paths.
-function M.find_files(on_done)
+-- on_update(cwd, files, done) runs on the main loop with cumulative relative paths.
+-- `files` is append-only within a run; on fallback to scanning it is replaced by a new table.
+function M.find_files(on_update, opts)
   if running then
-    -- Restart an in-flight search instead of silently dropping the new request.
     M.cancel()
   end
 
   local cwd = vim.fn.getcwd()
   local cmd = build_command(cwd)
 
-  origin_win = vim.api.nvim_get_current_win()
-  origin_buf = vim.api.nvim_get_current_buf()
+  origin_win = opts and opts.origin_win or vim.api.nvim_get_current_win()
+  origin_buf = opts and opts.origin_buf or nil
+  if not origin_buf or not vim.api.nvim_buf_is_valid(origin_buf) then
+    origin_buf = vim.api.nvim_get_current_buf()
+  end
+  if not origin_win or not vim.api.nvim_win_is_valid(origin_win) then
+    origin_win = vim.api.nvim_get_current_win()
+  end
   generation = generation + 1
   local token = generation
   running = true
@@ -91,29 +103,47 @@ function M.find_files(on_done)
     once = true,
     callback = M.cancel,
   })
+  vim.api.nvim_create_autocmd({ "BufWinLeave", "BufDelete" }, {
+    group = group,
+    buf = origin_buf,
+    once = true,
+    callback = M.cancel,
+  })
 
-  local function finish(files)
-    M.cancel()
-    table.sort(files)
-    on_done(cwd, files)
+  local files = {}
+  local finished = false
+
+  local function append_batch(batch)
+    if #batch == 0 then
+      return
+    end
+    table.sort(batch)
+    for i = 1, #batch do
+      files[#files + 1] = batch[i]
+    end
   end
 
-  -- Prune ignored directories, keep all matches, and yield between directories.
+  -- Built-in fallback: prune ignored directories, keep all matches, yield per directory.
   local function scan_files()
-    local files, dirs = {}, { cwd }
+    local dirs = { cwd }
     local prefix = cwd:sub(-1) == "/" and cwd or cwd .. "/"
+    local last_emit = 0
+
     local function step()
-      if not is_active(token) then
-        if token == generation then
+      if not is_active(token) or finished then
+        if not finished and token == generation then
           M.cancel()
         end
         return
       end
       local dir = table.remove(dirs)
       if not dir then
-        finish(files)
+        finished = true
+        on_update(cwd, files, true)
+        cleanup()
         return
       end
+      local batch = {}
       local scanner = vim.uv.fs_scandir(dir)
       if scanner then
         while true do
@@ -129,14 +159,21 @@ function M.find_files(on_done)
           elseif kind == "file" or kind == "link" then
             local target = kind == "link" and vim.uv.fs_stat(path) or nil
             if kind == "file" or (target and target.type == "file") then
-              files[#files + 1] = path:sub(#prefix + 1)
+              batch[#batch + 1] = path:sub(#prefix + 1)
             end
           end
         end
       end
+      append_batch(batch)
+      local now = vim.uv.hrtime()
+      if now - last_emit >= EMIT_INTERVAL_NS then
+        last_emit = now
+        on_update(cwd, files, false)
+      end
       vim.schedule(step)
     end
-    step()
+
+    vim.schedule(step)
   end
 
   if not cmd then
@@ -144,34 +181,119 @@ function M.find_files(on_done)
     return
   end
 
-  local ok, proc = pcall(vim.system, cmd, { cwd = cwd, text = true }, function(result)
-    local files = {}
-    if result.code == 0 then
-      for path in (result.stdout or ""):gmatch("([^%z]+)") do
-        if path:sub(1, 2) == "./" then
-          path = path:sub(3)
-        end
-        if not in_ignored_dir(path) then
-          files[#files + 1] = path
-        end
+  -- Only pure Lua state is touched in fast-event callbacks; UI work runs via vim.schedule.
+  local chunks = {}
+  local tail = ""
+  local flush_scheduled = false
+  local last_emit = 0
+  local emitted_count = 0
+  local emit_scheduled = false
+
+  local function extract(final)
+    local data = tail .. table.concat(chunks)
+    chunks = {}
+    local from = 1
+    local batch = {}
+    while true do
+      local nul = data:find("\0", from, true)
+      if not nul then
+        break
+      end
+      local path = data:sub(from, nul - 1)
+      from = nul + 1
+      if path:sub(1, 2) == "./" then
+        path = path:sub(3)
+      end
+      if path ~= "" and not in_ignored_dir(path) then
+        batch[#batch + 1] = path
       end
     end
-    vim.schedule(function()
-      if not is_active(token) then
-        if token == generation then
-          M.cancel()
+    tail = final and "" or data:sub(from)
+    if final and from <= #data then
+      local path = data:sub(from)
+      if path:sub(1, 2) == "./" then
+        path = path:sub(3)
+      end
+      if path ~= "" and not in_ignored_dir(path) then
+        batch[#batch + 1] = path
+      end
+    end
+    return batch
+  end
+
+  local function emit_now()
+    last_emit = vim.uv.hrtime()
+    emitted_count = #files
+    on_update(cwd, files, false)
+  end
+
+  local function maybe_emit()
+    if finished or not is_active(token) or #files == emitted_count then
+      return
+    end
+    if vim.uv.hrtime() - last_emit >= EMIT_INTERVAL_NS then
+      emit_now()
+    elseif not emit_scheduled then
+      emit_scheduled = true
+      vim.defer_fn(function()
+        emit_scheduled = false
+        if not finished and is_active(token) and #files > emitted_count then
+          emit_now()
         end
-        return
+      end, 60)
+    end
+  end
+
+  local function flush_pending()
+    if finished or not is_active(token) then
+      return
+    end
+    append_batch(extract(false))
+    maybe_emit()
+  end
+
+  local function on_exit(result)
+    if finished or not is_active(token) then
+      return
+    end
+    job = nil
+    if result.code == 0 then
+      append_batch(extract(true))
+      finished = true
+      on_update(cwd, files, true)
+      cleanup()
+    else
+      -- Restart from scratch if the external tool failed midway.
+      files = {}
+      chunks = {}
+      tail = ""
+      emitted_count = 0
+      scan_files()
+    end
+  end
+
+  local ok, proc = pcall(vim.system, cmd, {
+    cwd = cwd,
+    stdout = function(_, data)
+      if data and #data > 0 then
+        chunks[#chunks + 1] = data
+        if not flush_scheduled then
+          flush_scheduled = true
+          vim.schedule(function()
+            flush_scheduled = false
+            flush_pending()
+          end)
+        end
       end
-      job = nil
-      if result.code == 0 then
-        finish(files)
-      else
-        scan_files()
-      end
+    end,
+  }, function(result)
+    vim.schedule(function()
+      on_exit(result)
     end)
   end)
+
   if not ok then
+    job = nil
     scan_files()
     return
   end

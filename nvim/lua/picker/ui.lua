@@ -5,7 +5,14 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("dotfiles.picker")
 
-local PICKER_HEIGHT = 15
+local PICKER_HEIGHT = 25
+local DEBOUNCE_MS = 25
+
+-- Packed negative keys let table.sort use its C comparator; 2^53 keeps doubles exact.
+local INDEX_BASE = 10000000
+local SCORE_OFFSET = 100000000
+
+local BOUNDARY = { [47] = true, [95] = true, [45] = true, [46] = true } -- / _ - .
 
 local function edit(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
@@ -34,13 +41,9 @@ local function key_footer(width, full, compact)
     return chunks
   end
   if width >= 5 then
-    return {
-      { "⏎", "DotfilesDashboardKey" },
-      { " ", "DotfilesDashboardPickerFooter" },
-      { "Esc", "DotfilesDashboardKey" },
-    }
+    return { { "Enter", "DotfilesDashboardKey" } }
   end
-  return { { "⏎", "DotfilesDashboardKey" } }
+  return {}
 end
 
 local FLOAT_WINHIGHLIGHT = table.concat({
@@ -64,13 +67,22 @@ local function decorate_input(input_win, input_buf)
   })
 end
 
+local active_handle = nil
+
+local function close_active()
+  if active_handle then
+    active_handle.close()
+  end
+end
+
 -- Shared centered floating input window with lifecycle cleanup and common close keys.
--- opts: layout() -> win config, on_resize(win)
+-- opts: layout() -> win config, on_resize(win), on_close()
 local function open_input(opts)
+  close_active()
   local parent = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_create_buf(false, true)
   local group = vim.api.nvim_create_augroup("dotfiles.dashboard.prompt." .. buf, { clear = true })
-  local handle = { buf = buf, win = nil, group = group, closed = false }
+  local handle = { buf = buf, win = nil, parent = parent, group = group, closed = false, extra_win = nil }
 
   function handle.close_extra() end
 
@@ -79,14 +91,23 @@ local function open_input(opts)
       return
     end
     handle.closed = true
+    if active_handle == handle then
+      active_handle = nil
+    end
+    -- Only steal focus back when focus is still inside one of our own floats.
+    local cur = vim.api.nvim_get_current_win()
+    local restore = cur == handle.win or (handle.extra_win and cur == handle.extra_win)
     vim.cmd.stopinsert()
     vim.api.nvim_del_augroup_by_id(group)
     handle.close_extra()
     if handle.win and vim.api.nvim_win_is_valid(handle.win) then
       vim.api.nvim_win_close(handle.win, true)
     end
-    if vim.api.nvim_win_is_valid(parent) then
+    if restore and vim.api.nvim_win_is_valid(parent) then
       vim.api.nvim_set_current_win(parent)
+    end
+    if opts.on_close then
+      opts.on_close()
     end
   end
 
@@ -122,6 +143,7 @@ local function open_input(opts)
     callback = handle.close,
   })
 
+  active_handle = handle
   return handle
 end
 
@@ -190,93 +212,224 @@ function M.new_file()
 
   vim.keymap.set({ "i", "n" }, "<CR>", confirm, { buf = input.buf, nowait = true, silent = true })
   vim.cmd("startinsert!")
+  return input
 end
 
--- Greedy subsequence score; consecutive runs and path/word boundaries score higher.
-local function fuzzy_score(text, token)
-  if #token == 0 then
-    return 0
+local function tokenize(query)
+  local tokens = {}
+  for s in query:lower():gmatch("%S+") do
+    local bytes = {}
+    for i = 1, #s do
+      bytes[i] = s:byte(i)
+    end
+    tokens[#tokens + 1] = { text = s, bytes = bytes }
   end
-  if #token > #text then
+  return tokens
+end
+
+local function fuzzy_score(text, tbytes, want_pos)
+  local tlen = #tbytes
+  local len = #text
+  if tlen == 0 then
+    return 0, nil
+  end
+  if tlen > len then
     return nil
   end
-
-  local score, prev, ti = 0, nil, 1
-  for pi = 1, #text do
-    if text:byte(pi) == token:byte(ti) then
-      if prev then
-        if pi == prev + 1 then
+  local score, prev, ti = 0, 0, 1
+  local positions = want_pos and {} or nil
+  for pi = 1, len do
+    if text:byte(pi) == tbytes[ti] then
+      if prev > 0 then
+        local gap = pi - prev - 1
+        if gap == 0 then
           score = score + 8
         else
-          score = score - math.min(pi - prev - 1, 20)
+          score = score - (gap > 20 and 20 or gap)
         end
       end
-      local boundary = pi == 1 and "/" or text:sub(pi - 1, pi - 1)
-      if boundary:match("[/_%-%.]") then
+      if pi == 1 or BOUNDARY[text:byte(pi - 1)] then
         score = score + 6
       end
       score = score + 1
       prev = pi
+      if positions then
+        positions[#positions + 1] = pi
+      end
       ti = ti + 1
-      if ti > #token then
-        return score
+      if ti > tlen then
+        return score, positions
       end
     end
   end
   return nil
 end
 
-local function token_score(lower_path, lower_name, token)
-  local path_score = fuzzy_score(lower_path, token)
-  local name_score = fuzzy_score(lower_name, token)
-  if not path_score and not name_score then
-    return nil
-  end
-  local score = path_score or 0
-  if name_score and name_score + 30 > score then
-    score = name_score + 30 -- prefer file name matches without penalizing a good boundary run
-  end
-  if lower_path:find(token, 1, true) then
-    score = score + 20 -- exact substring beats a scattered fuzzy match
-    if lower_name:find(token, 1, true) then
-      score = score + 30
+-- Score for a known contiguous run starting at byte index `start`.
+local function run_score(text, start, len)
+  local score = 0
+  for i = 0, len - 1 do
+    local pi = start + i
+    if i > 0 then
+      score = score + 8
     end
+    if pi == 1 or BOUNDARY[text:byte(pi - 1)] then
+      score = score + 6
+    end
+    score = score + 1
   end
   return score
 end
 
-local function score_match(lower_path, lower_name, tokens)
+local function token_score(lower_path, lower_name, name_off, tok, want_pos)
+  local token, tbytes = tok.text, tok.bytes
+  local tlen = #tbytes
+
+  local p_start = lower_path:find(token, 1, true)
+  local p_score, p_pos
+  if p_start then
+    p_score = run_score(lower_path, p_start, tlen)
+    if want_pos then
+      p_pos = {}
+      for i = 0, tlen - 1 do
+        p_pos[#p_pos + 1] = p_start + i
+      end
+    end
+  else
+    p_score, p_pos = fuzzy_score(lower_path, tbytes, want_pos)
+  end
+
+  local n_start = lower_name:find(token, 1, true)
+  local n_score, n_pos
+  if n_start then
+    n_score = run_score(lower_name, n_start, tlen)
+    if want_pos then
+      n_pos = {}
+      local base = name_off + n_start - 1
+      for i = 0, tlen - 1 do
+        n_pos[#n_pos + 1] = base + i
+      end
+    end
+  else
+    n_score, n_pos = fuzzy_score(lower_name, tbytes, want_pos)
+    if n_pos then
+      local shift = name_off - 1
+      for i = 1, #n_pos do
+        n_pos[i] = n_pos[i] + shift
+      end
+    end
+  end
+
+  if not p_score and not n_score then
+    return nil
+  end
+  local score = p_score or 0
+  local positions = p_pos
+  if n_score and n_score + 30 > score then
+    score = n_score + 30
+    positions = n_pos
+  end
+  if p_start then
+    score = score + 20
+    if n_start then
+      score = score + 30
+    end
+  end
+  return score, positions
+end
+
+local function score_match(lower_path, lower_name, name_off, tokens)
   if #tokens == 0 then
     return 0
   end
   local total = 0
-  for _, token in ipairs(tokens) do
-    local score = token_score(lower_path, lower_name, token)
+  for i = 1, #tokens do
+    local score = token_score(lower_path, lower_name, name_off, tokens[i], false)
     if not score then
       return nil
     end
     total = total + score
   end
-  return total - #lower_name * 0.2 - #lower_path * 0.01 -- shorter name/path breaks ties
+  return total - #lower_name * 0.2 - #lower_path * 0.01
 end
 
-function M.pick(files, title, on_choice)
-  if #files == 0 then
+-- Positions in `lower_path` for highlighting; skips tokens truncated out of view.
+local function collect_positions(lower_path, lower_name, name_off, tokens)
+  local out = {}
+  for i = 1, #tokens do
+    local _, pos = token_score(lower_path, lower_name, name_off, tokens[i], true)
+    if pos then
+      for j = 1, #pos do
+        out[#out + 1] = pos[j]
+      end
+    end
+  end
+  return out
+end
+
+function M.pick(files, title, on_choice, opts)
+  opts = opts or {}
+  close_active()
+  if #files == 0 and not opts.loading then
     vim.notify("No files found", vim.log.levels.INFO)
-    return
+    return nil
   end
 
   local list_buf = vim.api.nvim_create_buf(false, true)
   vim.bo[list_buf].bufhidden = "wipe"
-  local filtered = {}
-  local lower_files, lower_names = {}, {}
-  for i, path in ipairs(files) do
-    lower_files[i] = path:lower()
-    lower_names[i] = (path:match("([^/]+)$") or path):lower()
-  end
+  vim.bo[list_buf].modifiable = false
+
+  local all_files = files
+  local last_files_ref = nil
+  local lower_files, lower_names, name_offsets = {}, {}, {}
+  local cached_count = 0
+
+  local filtered, filtered_indices = {}, {}
+  local last_query = nil
+  local last_token_texts = {}
+  local tokens = {}
+  local filtered_file_count = 0
+
+  local first_row = 1
+  local rendered_first_row = nil
+  local loading = opts.loading and true or false
+  local debounce_gen, filter_pending = 0, false
+  local last_count_text = nil
+
   local list_win, prompt = nil, nil
-  local displayed_count = #files
-  local first_row, last_query = 1, nil
+
+  local function sync_caches(list)
+    if list ~= last_files_ref or #list < cached_count then
+      lower_files, lower_names, name_offsets = {}, {}, {}
+      cached_count = 0
+      last_files_ref = list
+    end
+    all_files = list
+    for i = cached_count + 1, #all_files do
+      local path = all_files[i]
+      local slash = path:match("^.*()/")
+      local name = slash and path:sub(slash + 1) or path
+      lower_files[i] = path:lower()
+      lower_names[i] = name:lower()
+      name_offsets[i] = slash and slash + 1 or 1
+    end
+    cached_count = #all_files
+  end
+
+  sync_caches(all_files)
+  filtered_file_count = cached_count
+
+  local function current_index()
+    if #filtered == 0 or not list_win or not vim.api.nvim_win_is_valid(list_win) then
+      return nil
+    end
+    local row = vim.api.nvim_win_get_cursor(list_win)[1]
+    local idx = first_row + row - 1
+    if idx < 1 or idx > #filtered then
+      return nil
+    end
+    return idx
+  end
 
   local function footer(width)
     return key_footer(width, {
@@ -299,7 +452,7 @@ function M.pick(files, title, on_choice)
     if vim.o.lines < 6 then
       return ""
     end
-    local text = (" %d/%d "):format(displayed_count, #files)
+    local text = (" %d/%d%s "):format(#filtered, #all_files, loading and "…" or "")
     if vim.fn.strdisplaywidth(text) > width then
       return ""
     end
@@ -340,64 +493,19 @@ function M.pick(files, title, on_choice)
     }
   end
 
-  local function render(reset_query, target_index)
-    if prompt.closed or not vim.api.nvim_win_is_valid(list_win) then
+  local function refresh_lines()
+    if not list_win or not vim.api.nvim_win_is_valid(list_win) then
       return
     end
-    local query = table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " ")
-    local query_changed = query ~= last_query
-    if query_changed then
-      local tokens = {}
-      for token in query:lower():gmatch("%S+") do
-        tokens[#tokens + 1] = token
-      end
-      local ranked = {}
-      for i, lower_path in ipairs(lower_files) do
-        local score = score_match(lower_path, lower_names[i], tokens)
-        if score then
-          ranked[#ranked + 1] = { index = i, score = score }
-        end
-      end
-      table.sort(ranked, function(a, b)
-        if a.score ~= b.score then
-          return a.score > b.score
-        end
-        return a.index < b.index
-      end)
-      filtered = {}
-      for i, item in ipairs(ranked) do
-        filtered[i] = files[item.index]
-      end
-      last_query = query
-    end
-    displayed_count = #filtered
-
+    local width = vim.api.nvim_win_get_width(list_win)
     local height = math.max(1, vim.api.nvim_win_get_height(list_win))
-    local selected
-    if reset_query or query_changed then
-      selected = 1
-      first_row = 1
-    elseif target_index then
-      selected = target_index
-    else
-      selected = first_row + vim.api.nvim_win_get_cursor(list_win)[1] - 1
-    end
-    if #filtered == 0 then
-      first_row = 1
-    else
-      selected = math.max(1, math.min(selected, #filtered))
-      first_row = math.max(1, math.min(first_row, selected))
-      first_row = math.max(first_row, selected - height + 1)
-      first_row = math.min(first_row, math.max(1, #filtered - height + 1))
-    end
-
-    local width = vim.api.nvim_win_get_config(list_win).width
+    local path_width = math.max(1, width - 2)
     local lines, marks = {}, {}
     local last_visible = math.min(#filtered, first_row + height - 1)
+
     for idx = first_row, last_visible do
       local path = filtered[idx]
       local row = #lines
-      local path_width = math.max(1, width - 2)
       local display = truncate_tail(display_path(path), path_width)
       lines[#lines + 1] = " " .. display .. " "
       local path_col = 1
@@ -425,9 +533,52 @@ function M.pick(files, title, on_choice)
           hl = "DotfilesDashboardPickerPath",
         }
       end
+
+      if #tokens > 0 then
+        local disp_lower = display:lower()
+        local disp_slash = disp_lower:match("^.*()/")
+        local disp_name = disp_slash and disp_lower:sub(disp_slash + 1) or disp_lower
+        local disp_off = disp_slash and disp_slash + 1 or 1
+        local positions = collect_positions(disp_lower, disp_name, disp_off, tokens)
+        if #positions > 0 then
+          table.sort(positions)
+          local first, last = nil, nil
+          for i = 1, #positions + 1 do
+            local pos = positions[i]
+            if pos and (last == nil or pos <= last + 1) then
+              if first == nil then
+                first = pos
+              end
+              last = pos
+            else
+              -- Keep UTF-8 codepoint boundaries intact.
+              while display:byte(first) and display:byte(first) >= 0x80 and display:byte(first) < 0xC0 do
+                first = first - 1
+              end
+              while true do
+                local next_b = display:byte(last + 1)
+                if next_b and next_b >= 0x80 and next_b < 0xC0 then
+                  last = last + 1
+                else
+                  break
+                end
+              end
+              marks[#marks + 1] = {
+                row = row,
+                col = first, -- includes the leading space
+                stop = last + 1,
+                hl = "DotfilesDashboardPickerMatch",
+              }
+              first, last = pos, pos
+            end
+          end
+        end
+      end
     end
+
     if #filtered == 0 then
-      local message = truncate_head("No matching files", math.max(1, width - 2))
+      local label = loading and #all_files == 0 and "Searching files…" or "No matching files"
+      local message = truncate_head(label, math.max(1, width - 2))
       lines = { " " .. message .. " " }
       marks = { { row = 0, col = 1, stop = 1 + #message, hl = "DotfilesDashboardSubtitle" } }
     end
@@ -442,40 +593,177 @@ function M.pick(files, title, on_choice)
         hl_group = mark.hl,
       })
     end
+    rendered_first_row = first_row
+  end
 
-    vim.api.nvim_win_set_config(list_win, {
-      title = count_title(width),
-      title_pos = "center",
-    })
+  local function update_title()
+    local width = vim.api.nvim_win_get_width(list_win)
+    local title_cfg = count_title(width)
+    local key = type(title_cfg) == "table" and title_cfg[1] and title_cfg[1][1] or ""
+    if key ~= last_count_text then
+      vim.api.nvim_win_set_config(list_win, { title = title_cfg, title_pos = "center" })
+      last_count_text = key
+    end
+  end
+
+  local function set_selection(selected, force_lines)
+    if not list_win or not vim.api.nvim_win_is_valid(list_win) then
+      return
+    end
+    local height = math.max(1, vim.api.nvim_win_get_height(list_win))
+    if #filtered == 0 then
+      first_row = 1
+      selected = 1
+    else
+      selected = math.max(1, math.min(selected, #filtered))
+      first_row = math.max(1, math.min(first_row, selected))
+      first_row = math.max(first_row, selected - height + 1)
+      first_row = math.min(first_row, math.max(1, #filtered - height + 1))
+    end
+    if force_lines or first_row ~= rendered_first_row then
+      refresh_lines()
+    end
     vim.wo[list_win].cursorline = #filtered > 0
-    local row = #filtered > 0 and (selected - first_row + 1) or 1
-    vim.api.nvim_win_set_cursor(list_win, { row, 0 })
+    vim.api.nvim_win_set_cursor(list_win, { #filtered > 0 and (selected - first_row + 1) or 1, 0 })
+    update_title()
   end
 
-  local function current_index()
-    return first_row + vim.api.nvim_win_get_cursor(list_win)[1] - 1
+  local function apply_filter(reset_selection)
+    if prompt.closed or not list_win or not vim.api.nvim_win_is_valid(list_win) then
+      return
+    end
+    local query = table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " ")
+    local query_changed = query ~= last_query
+    local prev_idx = current_index() or 1
+    local prev_path = filtered[prev_idx]
+
+    local new_tokens = tokenize(query)
+    local can_narrow = cached_count == filtered_file_count
+    if can_narrow then
+      for i = 1, #last_token_texts do
+        local nt = new_tokens[i]
+        local ot = last_token_texts[i]
+        if not nt or nt.text:sub(1, #ot) ~= ot then
+          can_narrow = false
+          break
+        end
+      end
+    end
+
+    local packed = {}
+    local n = 0
+    local function consider(i)
+      local score = score_match(lower_files[i], lower_names[i], name_offsets[i], new_tokens)
+      if score then
+        n = n + 1
+        local centi = math.floor(score * 100 + 0.5) + SCORE_OFFSET
+        packed[n] = -(centi * INDEX_BASE + (INDEX_BASE - i))
+      end
+    end
+
+    if can_narrow and #filtered_indices > 0 and #filtered_indices < cached_count then
+      for k = 1, #filtered_indices do
+        consider(filtered_indices[k])
+      end
+    else
+      for i = 1, #all_files do
+        consider(i)
+      end
+    end
+
+    table.sort(packed)
+    local new_filtered, new_indices = {}, {}
+    for i = 1, #packed do
+      local key = -packed[i]
+      local idx = INDEX_BASE - (key % INDEX_BASE)
+      new_filtered[i] = all_files[idx]
+      new_indices[i] = idx
+    end
+
+    filtered, filtered_indices = new_filtered, new_indices
+    tokens = new_tokens
+    last_query = query
+    last_token_texts = {}
+    for i = 1, #tokens do
+      last_token_texts[i] = tokens[i].text
+    end
+    filtered_file_count = cached_count
+
+    local selected = 1
+    if not reset_selection and not query_changed and #filtered > 0 then
+      selected = prev_idx
+      if prev_path then
+        for i = 1, #filtered do
+          if filtered[i] == prev_path then
+            selected = i
+            break
+          end
+        end
+      end
+    end
+    if reset_selection or query_changed then
+      first_row = 1
+    end
+    set_selection(selected, true)
   end
+
+  local function flush_filter()
+    if filter_pending then
+      debounce_gen = debounce_gen + 1
+      filter_pending = false
+      apply_filter(true)
+    end
+  end
+
+  local function schedule_filter()
+    filter_pending = true
+    debounce_gen = debounce_gen + 1
+    local gen = debounce_gen
+    vim.defer_fn(function()
+      if gen ~= debounce_gen then
+        return
+      end
+      filter_pending = false
+      if not prompt.closed then
+        apply_filter(true)
+      end
+    end, DEBOUNCE_MS)
+  end
+
   local function choose()
+    flush_filter()
     if prompt.closed or not vim.api.nvim_win_is_valid(list_win) then
       return
     end
-    local choice = filtered[current_index()]
+    local idx = current_index()
+    local choice = idx and filtered[idx] or nil
     if not choice then
       return
     end
     prompt.close()
     on_choice(choice)
   end
+
   local function move(delta)
+    flush_filter()
     if #filtered == 0 then
       return
     end
-    local idx = (current_index() - 1 + delta) % #filtered + 1
-    render(false, idx)
+    local cur = current_index() or 1
+    local target = (cur - 1 + delta) % #filtered + 1
+    set_selection(target)
   end
+
+  local function select_first_or_last(target)
+    flush_filter()
+    set_selection(target)
+  end
+
   local function focus_input()
-    vim.api.nvim_set_current_win(prompt.win)
-    vim.cmd("startinsert!")
+    if prompt.win and vim.api.nvim_win_is_valid(prompt.win) then
+      vim.api.nvim_set_current_win(prompt.win)
+      vim.cmd("startinsert!")
+    end
   end
 
   prompt = open_input({
@@ -487,16 +775,21 @@ function M.pick(files, title, on_choice)
       local input_config, list_config = layout()
       vim.api.nvim_win_set_config(win, input_config)
       vim.api.nvim_win_set_config(list_win, list_config)
-      render(false)
+      local cur = current_index() or 1
+      last_count_text = nil
+      set_selection(cur, true)
     end,
+    on_close = opts.on_close,
   })
 
   local _, list_config = layout()
   list_config.style = "minimal"
   list_win = vim.api.nvim_open_win(list_buf, false, list_config)
+  prompt.extra_win = list_win
   vim.wo[list_win].winhighlight = PICKER_WINHIGHLIGHT
   vim.wo[list_win].cursorline = true
   vim.wo[list_win].fillchars = "eob: "
+  vim.wo[list_win].wrap = false
 
   function prompt.close_extra()
     if list_win and vim.api.nvim_win_is_valid(list_win) then
@@ -532,14 +825,31 @@ function M.pick(files, title, on_choice)
   vim.keymap.set("n", "<Up>", function() move(-1) end, list_opts)
   vim.keymap.set("n", "j", function() move(1) end, list_opts)
   vim.keymap.set("n", "k", function() move(-1) end, list_opts)
+  vim.keymap.set("n", "gg", function() select_first_or_last(1) end, list_opts)
+  vim.keymap.set("n", "G", function() select_first_or_last(#filtered) end, list_opts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move(-3) end, list_opts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move(3) end, list_opts)
 
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
     group = prompt.group,
     buf = prompt.buf,
-    callback = function() render(true) end,
+    callback = schedule_filter,
   })
-  render(true)
+
+  prompt.set_files = function(new_files, done)
+    if prompt.closed then
+      return
+    end
+    filter_pending = false
+    debounce_gen = debounce_gen + 1
+    loading = not done
+    sync_caches(new_files)
+    apply_filter(false)
+  end
+
+  apply_filter(true)
   vim.cmd("startinsert!")
+  return prompt
 end
 
 return M
