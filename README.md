@@ -27,7 +27,8 @@ nvim/lua/picker/init.lua           -> ~/.config/nvim/lua/picker/init.lua
 nvim/lua/picker/ui.lua             -> ~/.config/nvim/lua/picker/ui.lua
 nvim/lua/picker/search.lua         -> ~/.config/nvim/lua/picker/search.lua
 nvim/lua/util.lua                  -> ~/.config/nvim/lua/util.lua
-nvim/lsp/pyright.lua               -> ~/.config/nvim/lsp/pyright.lua
+nvim/lsp/ty.lua                    -> ~/.config/nvim/lsp/ty.lua
+nvim/lsp/ruff.lua                  -> ~/.config/nvim/lsp/ruff.lua
 nvim/lsp/rust_analyzer.lua         -> ~/.config/nvim/lsp/rust_analyzer.lua
 nvim/lsp/clangd.lua                -> ~/.config/nvim/lsp/clangd.lua
 tmux/tmux.conf                     -> ~/.config/tmux/tmux.conf
@@ -42,7 +43,7 @@ yazi/catppuccin-mocha.tmTheme      -> ~/.config/yazi/catppuccin-mocha.tmTheme
 - **tmux** — prefix `C-Space`, default shell auto-detected at server start (fish → nu → zsh, falling back to `/bin/sh`), mouse on, 1-based indexing, extended keys (CSI-u), `allow-passthrough` for Yazi image previews (Kitty protocol), Alt-hjkl pane navigation, vi copy mode piping to `wl-copy`, 10ms escape-time, 10000-line scrollback, and `display-popup` bindings (`C-p` shell, `g` lazygit, `v` nvim, `/` command menu) at 90% size. True color (`*:RGB` terminal feature) and focus events are enabled.
 - **Helix** — `catppuccin_mocha` theme, relative line numbers, mouse disabled, cursor shapes per mode, soft-wrap enabled with the wrap indicator hidden.
 - **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`; no external plugin manager.
-  - **LSP** — Python (`pyright`), Rust (`rust_analyzer`) and C/C++ (`clangd`): per-server configs live in `lsp/<server>.lua` and are enabled via built-in `vim.lsp.enable` (no `nvim-lspconfig`).
+  - **LSP** — Python (`ty` for type checking/completion plus `ruff` for lint and whole-file/selection formatting), Rust (`rust_analyzer`) and C/C++ (`clangd`): per-server configs live in `lsp/<server>.lua` and are enabled via built-in `vim.lsp.enable` (no `nvim-lspconfig`). Python diagnostics are deduplicated between `ty` and `ruff`: ruff ignores `F821` via `init_options.settings` (ruff applies lint overrides from `initialize`'s `initializationOptions.settings`) so undefined names come only from ty (`unresolved-reference`), and `lsp/ty.lua` filters ty's code-less `Unnecessary` IDE hints out of pull `textDocument/diagnostic` reports so unused imports/variables (`F401`/`F841`) come only from Ruff. Buffer keymaps also resync on `client/registerCapability` / `client/unregisterCapability` for ruff/ty because dynamically registered formatting capabilities arrive after `LspAttach`. `<leader>lf` range formatting works for Python (Ruff) and C/C++ (clangd), while rust-analyzer supports whole-buffer formatting only.
   - **Completion** — built-in `vim.lsp.completion`: triggers on server trigger characters, from the 2nd ASCII keyword character of a word (60ms debounce), and manually via `<C-Space>` (`C-Space C-Space` in tmux via its `C-Space` prefix and `send-prefix`). The completion popup uses Neovim's default keys (`<C-y>` accepts, `<C-n>`/`<C-p>` or arrows select, `<C-e>` closes, and `<Tab>`/`<S-Tab>` jump active snippet placeholders; no custom `Tab`/`Enter` mappings).
   - **Keybindings** — leader is Space. Buffer-local LSP maps (`gd`, `gD`, `<leader>ld` diagnostic float, `<leader>lq` buffer diagnostic list, `<leader>lQ` project diagnostic quickfix list, and `<leader>lf` normal/visual format with a 3s timeout when the server supports the respective method; block selections format the covered line range) are kept in sync with attached clients' capabilities and removed once unsupported; when the last completion client detaches, `<C-Space>` completion and the keyword-trigger autocmd are also removed. Neovim's built-in `grn`, `gra`, `grr`, `gri`, `grt`, `gO`, `K`, `<C-s>`, `[d`/`]d`, and `[b`/`]b` also work. Global maps: `<leader>ff` find files, `<leader>fr` recent files, `<leader>fb` open buffers, and `<leader>fg` live grep from any buffer (find/recent also on the start page), visual `<`/`>` indent and keep selection, `<Esc>` in normal mode clears search highlight (`hlsearch` on), and `<Esc><Esc>` in terminal mode exits to normal mode.
   - **Options & autocmds** — hybrid relative line numbers, `cursorline`, `splitkeep=screen`, `updatetime=250`, and `scrolloff`/`sidescrolloff=8`. Yanked text is highlighted (`TextYankPost`) and `help`/`qf`/`man` windows close with `q`. Indentation: 4 spaces with `expandtab` and no `smartindent`; Lua defaults to 2 spaces via a `FileType` setting (project `.editorconfig` files can still override it via Neovim's built-in EditorConfig).
@@ -61,7 +62,7 @@ Editors share the **Catppuccin** (Mocha) theme.
 ## Requirements
 
 - fish, Nushell, Starship, tmux, Neovim ≥ 0.13, fastfetch, Ghostty or Kitty
-- LSP servers on `PATH`: `pyright-langserver`, `rust-analyzer`, `clangd`
+- LSP servers on `PATH`: `ty` (`ty server` for Python type checking), `ruff` (`ruff server` for Python lint/format), `rust-analyzer`, `clangd`
 - Wayland clipboard: `wl-copy` (for tmux copy mode)
 - Optional: Yazi (tmux command-menu entry and image previews via tmux `allow-passthrough`); btop and lazygit for tmux popups; fd or ripgrep for faster file searches (ripgrep is optional overall but required for `<leader>fg` live grep)
 
@@ -75,12 +76,12 @@ On a recent Fedora installation (dnf5), run the dependency bootstrap, which inst
 ./bootstrap.sh
 ```
 
-It enables the `scottames/ghostty`, `lihaohong/yazi` and `dejan/lazygit` COPR repositories, installs all other tools from the official Fedora repos (including `cascadia-code-nf-fonts` for the Cascadia Code NF font, plus `fd-find` and `ripgrep` by default), installs Starship via its official installer (not packaged in Fedora), Pyright via `npm install -g --prefix ~/.local` (user-level, no sudo; `~/.local/bin` must be on `PATH` for Neovim to find `pyright-langserver`) and rust-analyzer via `rustup component add` (installing rustup itself when missing), and warns when Neovim is older than 0.13. It is idempotent and requires `sudo`. Before changing the system it prints the installation plan (COPR repositories, dnf packages, and the Starship/Pyright/rust-analyzer actions) and asks for confirmation; pass `-y`/`--yes` to skip the prompt, which is required for non-interactive runs. Changing the login shell to fish (`chsh`) is left as an optional manual step.
+It enables the `scottames/ghostty`, `lihaohong/yazi` and `dejan/lazygit` COPR repositories, installs all other tools from the official Fedora repos (including `cascadia-code-nf-fonts` for the Cascadia Code NF font, plus `fd-find`, `ripgrep`, `ruff`, and `ty` by default), installs Starship via its official installer (not packaged in Fedora) and rust-analyzer via `rustup component add` (installing rustup itself when missing), and warns when Neovim is older than 0.13. It is idempotent and requires `sudo`. Before changing the system it prints the installation plan (COPR repositories, dnf packages, and the Starship/rust-analyzer actions) and asks for confirmation; pass `-y`/`--yes` to skip the prompt, which is required for non-interactive runs. Changing the login shell to fish (`chsh`) is left as an optional manual step.
 
-Pass `--skip` to exclude components by package name, plus `starship`, `pyright` and `rust-analyzer` (skips the whole rustup step); skipping `ghostty`, `yazi` or `lazygit` also skips its COPR repository. Unknown names are rejected. Config symlinking follows availability: `install.sh` skips tools whose command is not on `PATH`, so tools left uninstalled (including via `--skip`) are not configured; skipping an already-installed tool still links its config:
+Pass `--skip` to exclude components by package name, plus `starship` and `rust-analyzer` (skips the whole rustup step); skipping `ghostty`, `yazi` or `lazygit` also skips its COPR repository. Unknown names are rejected. Config symlinking follows availability: `install.sh` skips tools whose command is not on `PATH`, so tools left uninstalled (including via `--skip`) are not configured; skipping an already-installed tool still links its config:
 
 ```sh
-./bootstrap.sh --skip ghostty,kitty --skip pyright
+./bootstrap.sh --skip ghostty,kitty --skip ruff
 ```
 
 ### Manual deployment

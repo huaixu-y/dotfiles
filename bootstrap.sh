@@ -27,7 +27,7 @@ plan_action() {
 # Fedora package names; ghostty, yazi and lazygit are not in the official repos.
 all_packages=(
     fish nushell tmux neovim fastfetch kitty ghostty yazi lazygit
-    fd-find ripgrep btop wl-clipboard
+    fd-find ripgrep btop wl-clipboard ruff ty
     clang-tools-extra nodejs-npm
     cascadia-code-nf-fonts git curl
 )
@@ -39,10 +39,10 @@ Usage: ./bootstrap.sh [--skip name[,name...]]... [-y|--yes]
 Shows the installation plan and asks for confirmation before installing;
 -y/--yes skips the confirmation (for non-interactive runs).
 
-Skip components by package name, plus "starship", "pyright" and
-"rust-analyzer" (installed via rustup, not dnf).
+Skip components by package name, plus "starship" and "rust-analyzer"
+(installed via rustup, not dnf).
 Skipping ghostty, yazi or lazygit also skips its COPR repository.
-Example: ./bootstrap.sh --skip ghostty,kitty --skip pyright
+Example: ./bootstrap.sh --skip ghostty,kitty --skip ruff
 EOF
 }
 
@@ -73,7 +73,7 @@ skipped() {
 if ((${#skip[@]})); then
     for name in "${skip[@]}"; do
         valid=0
-        for known in starship pyright rust-analyzer "${all_packages[@]}"; do
+        for known in starship rust-analyzer "${all_packages[@]}"; do
             [[ "$name" == "$known" ]] && valid=1 && break
         done
         ((valid)) || { echo "error: unknown skip name '$name'" >&2; usage >&2; exit 1; }
@@ -88,7 +88,7 @@ fi
 
 # Distro-specific installation. To add Debian: add build_debian_plan and
 # install_debian plus a case branch, and generalize show_plan/validate_plan
-# (their dnf/nodejs-npm wording is Fedora-specific). No COPR there, and
+# (its dnf wording is Fedora-specific). No COPR there, and
 # several packages need other sources (nushell, ghostty, yazi, lazygit,
 # fastfetch, Neovim >= 0.13, Nerd Font).
 coprs=()
@@ -115,7 +115,7 @@ scheduled() {
 # Fail before any system changes when an action needs a command that is
 # neither installed nor scheduled (e.g. --skip curl without curl on PATH).
 validate_plan() {
-    local need_curl=0 need_npm=0
+    local need_curl=0
     if ! skipped starship && ! command -v starship >/dev/null; then
         need_curl=1
     fi
@@ -123,17 +123,9 @@ validate_plan() {
         && [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
         need_curl=1
     fi
-    if ! skipped pyright && ! command -v pyright-langserver >/dev/null \
-        && [[ ! -x "$HOME/.local/bin/pyright-langserver" ]]; then
-        need_npm=1
-    fi
 
     if ((need_curl)) && ! command -v curl >/dev/null && ! scheduled curl; then
         echo "error: Starship/rustup installers need curl, which is neither installed nor scheduled; do not --skip curl" >&2
-        exit 1
-    fi
-    if ((need_npm)) && ! command -v npm >/dev/null && ! scheduled nodejs-npm; then
-        echo "error: Pyright needs npm, which is neither installed nor scheduled; do not --skip nodejs-npm" >&2
         exit 1
     fi
 }
@@ -155,15 +147,6 @@ show_plan() {
         plan_action installed starship "already installed"
     else
         plan_action install starship "starship.rs installer"
-    fi
-
-    if skipped pyright; then
-        plan_action skipped pyright "(--skip)"
-    elif command -v pyright-langserver >/dev/null \
-        || [[ -x "$HOME/.local/bin/pyright-langserver" ]]; then
-        plan_action installed pyright "already installed"
-    else
-        plan_action install pyright "npm install -g --prefix ~/.local"
     fi
 
     if skipped rust-analyzer; then
@@ -234,17 +217,6 @@ else
     curl -sS https://starship.rs/install.sh | $SUDO sh -s -- -y
 fi
 
-# User-level install (no sudo); Neovim needs ~/.local/bin on PATH.
-section "Pyright (Neovim Python LSP)"
-if skipped pyright; then
-    skipped_msg "pyright (--skip)"
-elif command -v pyright-langserver >/dev/null \
-    || [[ -x "$HOME/.local/bin/pyright-langserver" ]]; then
-    ok "pyright-langserver already installed"
-else
-    npm install -g --prefix "$HOME/.local" pyright
-fi
-
 # rust-analyzer comes from rustup, not dnf; install rustup itself when missing.
 # The shell configs pick up ~/.cargo/env* on the next login.
 section "rust-analyzer (rustup)"
@@ -271,8 +243,5 @@ section "Linking configurations"
 section "Notes"
 note "The first Neovim launch clones vim.pack plugins (needs network)."
 note "Optional: make fish your login shell with: chsh -s \"\$(command -v fish)\""
-if ! skipped pyright; then
-    note "pyright-langserver lives in ~/.local/bin; make sure it is on PATH."
-fi
 
 printf '\n%sDone.%s\n' "$green" "$reset"

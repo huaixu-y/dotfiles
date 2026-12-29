@@ -42,7 +42,12 @@ function M.setup()
   })
 
   -- Server configs are loaded automatically from lsp/<server>.lua.
-  vim.lsp.enable({ "pyright", "rust_analyzer", "clangd" })
+  vim.lsp.enable({
+    "ruff", -- Python linting and formatting
+    "ty", -- Python type checking and completion
+    "rust_analyzer", -- Rust
+    "clangd", -- C, C++, ObjC/ObjC++ and CUDA
+  })
 end
 
 return M

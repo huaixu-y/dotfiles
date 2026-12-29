@@ -120,6 +120,31 @@ function M.sync(buf)
   sync_maps(buf)
 end
 
+-- Servers like ruff register formatting dynamically after LspAttach, which fires no
+-- autocmd; re-sync buffer maps once registration/unregistration has been applied.
+local function resync_client_buffers(client_id)
+  local client = vim.lsp.get_client_by_id(client_id)
+  if not client then
+    return
+  end
+  for bufnr in pairs(client.attached_buffers) do
+    M.sync(bufnr)
+  end
+end
+
+M.handlers = {
+  ["client/registerCapability"] = function(err, params, ctx)
+    local result = vim.lsp.handlers["client/registerCapability"](err, params, ctx)
+    resync_client_buffers(ctx.client_id)
+    return result
+  end,
+  ["client/unregisterCapability"] = function(err, params, ctx)
+    local result = vim.lsp.handlers["client/unregisterCapability"](err, params, ctx)
+    resync_client_buffers(ctx.client_id)
+    return result
+  end,
+}
+
 function M.detach(buf)
   local maps = installed_maps[buf]
   installed_maps[buf] = nil
