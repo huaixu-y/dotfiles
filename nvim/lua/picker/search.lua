@@ -330,19 +330,32 @@ function M.find_files(on_update, opts)
   job = proc
 end
 
--- Live content search via ripgrep; returns a handle with cancel().
--- on_update(items, done, code) runs on the main loop with cumulative { path, lnum, col, text }.
+local function json_text(field)
+  if type(field) ~= "table" then
+    return nil
+  end
+  if type(field.text) == "string" then
+    return field.text
+  end
+  if type(field.bytes) == "string" then
+    local ok, decoded = pcall(vim.base64.decode, field.bytes)
+    if ok then
+      return decoded
+    end
+  end
+  return nil
+end
+
+-- Live content search via ripgrep --json; returns a handle with cancel().
+-- on_update(items, done, code) runs on the main loop with cumulative
+-- { path, lnum, col, text, spans } where spans are 1-based inclusive byte ranges in text.
 -- rg exit codes 0 (matches) and 1 (no matches) are normal; code 2 indicates an error (e.g. bad regex).
 function M.grep(pattern, on_update)
   local cmd = {
     "rg",
-    "--line-number",
-    "--column",
-    "--no-heading",
-    "--color=never",
+    "--json",
     "--max-columns=250",
     "--max-columns-preview",
-    "--null",
     "--hidden",
   }
   for _, name in ipairs(IGNORED_DIRS) do
@@ -379,27 +392,42 @@ function M.grep(pattern, on_update)
     local from = 1
     local batch = {}
 
-    local function parse(rec)
-      if rec == "" then
+    local function parse(line)
+      if line == "" then
         return
       end
-      local nul = rec:find("\0", 1, true)
-      if not nul then
+      local ok, obj = pcall(vim.json.decode, line)
+      if not ok or type(obj) ~= "table" or obj.type ~= "match" or type(obj.data) ~= "table" then
         return
       end
-      local path = rec:sub(1, nul - 1)
-      if path:sub(1, 2) == "./" then
+      local d = obj.data
+      local path = json_text(d.path)
+      if path and path:sub(1, 2) == "./" then
         path = path:sub(3)
       end
-      local lnum, col, text = rec:sub(nul + 1):match("^(%d+):(%d+):(.*)$")
-      if lnum and path ~= "" then
-        batch[#batch + 1] = {
-          path = path,
-          lnum = tonumber(lnum),
-          col = tonumber(col),
-          text = (text or ""):gsub("\r$", ""),
-        }
+      local lnum = tonumber(d.line_number)
+      if not path or path == "" or not lnum then
+        return
       end
+      local text = (json_text(d.lines) or ""):gsub("\n$", ""):gsub("\r$", "")
+      local subs = type(d.submatches) == "table" and d.submatches or {}
+      if #subs == 0 then
+        return
+      end
+      local spans = {}
+      for k = 1, math.min(#subs, 32) do
+        local s, e = subs[k].start, subs[k]["end"]
+        if type(s) == "number" and type(e) == "number" and e > s then
+          spans[#spans + 1] = { s + 1, e }
+        end
+      end
+      batch[#batch + 1] = {
+        path = path,
+        lnum = lnum,
+        col = subs[1].start + 1,
+        text = text,
+        spans = spans,
+      }
     end
 
     while true do

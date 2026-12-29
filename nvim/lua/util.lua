@@ -22,18 +22,20 @@ function M.truncate_tail(text, width)
   return "…" .. vim.fn.strcharpart(text, lo)
 end
 
+-- Second return value is the number of source bytes kept before the trailing ellipsis.
 function M.truncate_head(text, width)
   if width <= 0 then
-    return ""
+    return "", 0
   end
   if vim.fn.strdisplaywidth(text) <= width then
-    return text
+    return text, #text
   end
   local count = math.max(0, vim.fn.strchars(text) - 1)
   while count > 0 and vim.fn.strdisplaywidth(vim.fn.strcharpart(text, 0, count)) > width - 1 do
     count = count - 1
   end
-  return vim.fn.strcharpart(text, 0, count) .. "…"
+  local kept = vim.fn.strcharpart(text, 0, count)
+  return kept .. "…", #kept
 end
 
 function M.display_path(path)

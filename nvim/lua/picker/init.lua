@@ -85,50 +85,6 @@ local function is_cont_byte(b)
   return b and b >= 0x80 and b < 0xC0
 end
 
--- Byte spans { start, stop_inclusive } (1-based) of pattern matches for grep highlighting.
-local function find_grep_spans(text, pat, limit)
-  local spans = {}
-  limit = limit or 32
-  if not pat or pat == "" or text == "" then
-    return spans
-  end
-  local from = 0
-  for _ = 1, limit do
-    local ok, m = pcall(vim.fn.matchstrpos, text, pat, from)
-    if not ok then
-      break
-    end
-    if type(m) ~= "table" or (m[2] or -1) < 0 then
-      break
-    end
-    local s0, e0 = m[2], m[3]
-    if e0 <= s0 then
-      from = s0 + 1
-    else
-      spans[#spans + 1] = { s0 + 1, e0 }
-      from = e0
-    end
-    if from >= #text then
-      break
-    end
-  end
-  if #spans > 0 then
-    return spans
-  end
-  -- Literal fallback when Vim's regex dialect differs from ripgrep's.
-  local hay, needle = text:lower(), pat:lower()
-  local pos = 1
-  for _ = 1, limit do
-    local s, e = hay:find(needle, pos, true)
-    if not s then
-      break
-    end
-    spans[#spans + 1] = { s, e }
-    pos = e + 1
-  end
-  return spans
-end
-
 function M.grep()
   if vim.fn.executable("rg") ~= 1 then
     vim.notify("ripgrep (rg) is required for grep", vim.log.levels.WARN)
@@ -137,7 +93,6 @@ function M.grep()
   local cwd = vim.fn.getcwd()
   local targets = {}
   local grep_job = nil
-  local render_pattern = ""
 
   local function render_item(label, max_width)
     local it = targets[label]
@@ -156,26 +111,28 @@ function M.grep()
     end
     local disp_p = truncate_tail(path_disp, path_budget)
 
-    -- Replace control chars with 1-byte equivalents so rg byte columns stay exact.
+    -- Replace control chars with 1-byte equivalents so rg byte offsets stay exact.
     local clean = it.text:gsub("\t", " "):gsub("[%z\1-\31\127]", "?")
     local content_base = 3 + #disp_p + #lnum_part
     local budget_c = math.max(1, max_width - content_base)
-    local disp_c
+    local disp_c, slice_start, kept_bytes, prefix_bytes
     if vim.fn.strdisplaywidth(clean) <= budget_c then
-      disp_c = clean
+      disp_c, slice_start, kept_bytes, prefix_bytes = clean, 1, #clean, 0
     else
-      local first = find_grep_spans(clean, render_pattern, 1)[1]
+      local first = it.spans and it.spans[1]
       local pre_w = first and vim.fn.strdisplaywidth(clean:sub(1, first[1] - 1)) or 0
-      if first and pre_w > math.floor(budget_c * 0.45) then
+      if first and pre_w > math.floor(budget_c * 0.45) and budget_c > 1 then
         -- Match sits far right: keep brief context and give most of the width to the match.
         local ctx = math.min(12, math.max(2, math.floor(budget_c * 0.25)))
-        local slice_start = math.max(1, first[1] - ctx)
-        while slice_start > 1 and is_cont_byte(clean:byte(slice_start)) do
-          slice_start = slice_start - 1
+        local start_at = math.max(1, first[1] - ctx)
+        while start_at > 1 and is_cont_byte(clean:byte(start_at)) do
+          start_at = start_at - 1
         end
-        disp_c = truncate_head("…" .. clean:sub(slice_start), budget_c)
+        local slice, kept = truncate_head(clean:sub(start_at), budget_c - 1)
+        disp_c, slice_start, kept_bytes, prefix_bytes = "…" .. slice, start_at, kept, #"…"
       else
-        disp_c = truncate_head(clean, budget_c)
+        local head, kept = truncate_head(clean, budget_c)
+        disp_c, slice_start, kept_bytes, prefix_bytes = head, 1, kept, 0
       end
     end
 
@@ -192,17 +149,22 @@ function M.grep()
     end
     marks[#marks + 1] = { col = 3 + #disp_p, stop = 3 + #disp_p + #lnum_hl, hl = "DotfilesDashboardPickerCount" }
 
-    for _, span in ipairs(find_grep_spans(disp_c, render_pattern)) do
-      local s1, e1 = span[1], span[2]
-      while s1 > 1 and is_cont_byte(disp_c:byte(s1)) do
-        s1 = s1 - 1
-      end
-      while e1 < #disp_c and is_cont_byte(disp_c:byte(e1 + 1)) do
-        e1 = e1 + 1
-      end
-      local col, stop = content_base + s1 - 1, content_base + e1
-      if stop > col and stop <= #line then
-        marks[#marks + 1] = { col = col, stop = stop, hl = "DotfilesDashboardPickerMatch" }
+    local vis_lo, vis_hi = slice_start, slice_start + kept_bytes - 1
+    for _, span in ipairs(it.spans or {}) do
+      -- Only highlight complete matches still visible in the sliced/truncated row.
+      if span[1] >= vis_lo and span[2] <= vis_hi then
+        local s1 = span[1] - slice_start + 1 + prefix_bytes
+        local e1 = span[2] - slice_start + 1 + prefix_bytes
+        while s1 > prefix_bytes + 1 and is_cont_byte(disp_c:byte(s1)) do
+          s1 = s1 - 1
+        end
+        while e1 < prefix_bytes + kept_bytes and is_cont_byte(disp_c:byte(e1 + 1)) do
+          e1 = e1 + 1
+        end
+        local col, stop = content_base + s1 - 1, content_base + e1
+        if stop > col and stop <= #line then
+          marks[#marks + 1] = { col = col, stop = stop, hl = "DotfilesDashboardPickerMatch" }
+        end
       end
     end
     return { line = line, marks = marks }
@@ -245,8 +207,7 @@ function M.grep()
       end
       cancel_job()
       targets = {}
-      render_pattern = query:match("^%s*$") and "" or query
-      if render_pattern == "" then
+      if query:match("^%s*$") then
         handle.set_files({}, true)
         return
       end
