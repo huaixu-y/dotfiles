@@ -39,7 +39,7 @@ yazi/catppuccin-mocha.tmTheme      -> ~/.config/yazi/catppuccin-mocha.tmTheme
 ## Tools
 
 - **fish** — primary shell. `config.fish` initializes the Starship prompt (skipped when not installed), disables the welcome greeting, aliases `ft` to `fastfetch` and `vim` to `nvim`, and sets `EDITOR=nvim` when installed. Completions for `gc` and `gitcode` are machine-local and git-ignored. The cargo env comes from rustup's own `conf.d/rustup.fish` drop-in (git-ignored).
-- **Nushell** — secondary shell, after fish in the tmux auto-detect order. `config.nu` initializes the Starship prompt, hides the banner, aliases `ft` to `fastfetch` and `vim` to `nvim`, and sources `~/.cargo/env.nu`. `env.nu` sets `$env.EDITOR` to `nvim` when it is installed.
+- **Nushell** — optional secondary shell (opt-in in `bootstrap.sh`), after fish in the tmux auto-detect order. `config.nu` initializes the Starship prompt, hides the banner, aliases `ft` to `fastfetch` and `vim` to `nvim`, and sources `~/.cargo/env.nu`. `env.nu` sets `$env.EDITOR` to `nvim` when it is installed.
 - **tmux** — prefix `C-Space`, default shell auto-detected at server start (fish → nu → zsh, falling back to `/bin/sh`), mouse on, 1-based indexing, extended keys (CSI-u), `allow-passthrough` for Yazi image previews (Kitty protocol), Alt-hjkl pane navigation, vi copy mode piping to `wl-copy`, 10ms escape-time, 10000-line scrollback, and `display-popup` bindings (`C-p` shell, `g` lazygit, `v` nvim, `/` command menu) at 90% size. True color (`*:RGB` terminal feature) and focus events are enabled.
 - **Helix** — `catppuccin_mocha` theme, relative line numbers, mouse disabled, cursor shapes per mode, soft-wrap enabled with the wrap indicator hidden.
 - **Neovim** (0.13+) — catppuccin theme (mocha) via the `catppuccin/nvim` plugin installed with the built-in `vim.pack`; no external plugin manager.
@@ -61,7 +61,7 @@ Editors share the **Catppuccin** (Mocha) theme.
 
 ## Requirements
 
-- fish, Nushell, Starship, tmux, Neovim ≥ 0.13, fastfetch, Ghostty or Kitty
+- fish (Nushell optional), Starship, tmux, Neovim ≥ 0.13, fastfetch, Ghostty or Kitty
 - LSP servers on `PATH`: `ty` (`ty server` for Python type checking), `ruff` (`ruff server` for Python lint/format), `rust-analyzer`, `clangd`
 - Wayland clipboard: `wl-copy` (for tmux copy mode)
 - Optional: Yazi (tmux command-menu entry and image previews via tmux `allow-passthrough`); btop and lazygit for tmux popups; fd or ripgrep for faster file searches (ripgrep is optional overall but required for `<leader>fg` live grep)
@@ -76,17 +76,17 @@ On a recent Fedora installation (dnf5), run the dependency bootstrap, which inst
 ./bootstrap.sh
 ```
 
-It enables the `scottames/ghostty`, `lihaohong/yazi` and `dejan/lazygit` COPR repositories, installs all other tools from the official Fedora repos (including `cascadia-code-nf-fonts` for the Cascadia Code NF font, plus `fd-find`, `ripgrep`, `ruff`, and `ty` by default), installs Starship via its official installer (not packaged in Fedora) and rust-analyzer via `rustup component add` (installing rustup itself when missing), and warns when Neovim is older than 0.13. It is idempotent and requires `sudo`. Before changing the system it prints the installation plan (COPR repositories, dnf packages, and the Starship/rust-analyzer actions) and asks for confirmation; pass `-y`/`--yes` to skip the prompt, which is required for non-interactive runs. Changing the login shell to fish (`chsh`) is left as an optional manual step.
+It enables the `scottames/ghostty`, `lihaohong/yazi` and `dejan/lazygit` COPR repositories, installs all other default tools from the official Fedora repos (including `cascadia-code-nf-fonts` for the Cascadia Code NF font, plus `fd-find`, `ripgrep`, `ruff`, `ty`, and `nodejs` by default), installs Starship via its official installer (not packaged in Fedora) and rust-analyzer via `rustup component add` (installing rustup itself when missing), and warns when Neovim is older than 0.13. Nushell is not installed by default; pass `--with nushell` to include it. It is idempotent and requires `sudo`. Before changing the system it prints the installation plan (COPR repositories, dnf packages, and the nushell/Starship/rust-analyzer actions) and asks for confirmation; pass `-y`/`--yes` to skip the prompt, which is required for non-interactive runs. Changing the login shell to fish (`chsh`) is left as an optional manual step.
 
-Pass `--skip` to exclude components by package name, plus `starship` and `rust-analyzer` (skips the whole rustup step); skipping `ghostty`, `yazi` or `lazygit` also skips its COPR repository. Unknown names are rejected. Config symlinking follows availability: `install.sh` skips tools whose command is not on `PATH`, so tools left uninstalled (including via `--skip`) are not configured; skipping an already-installed tool still links its config:
+Pass `--skip` to exclude components by package name, plus `starship` and `rust-analyzer` (skips the whole rustup step); skipping `ghostty`, `yazi` or `lazygit` also skips its COPR repository. `--with` accepts opt-in packages (currently only `nushell`); `--skip` takes precedence if both are given for the same package. Unknown names are rejected. Config symlinking follows availability: `install.sh` skips tools whose command is not on `PATH`, so tools left uninstalled (including via `--skip`) are not configured; skipping an already-installed tool still links its config:
 
 ```sh
-./bootstrap.sh --skip ghostty,kitty --skip ruff
+./bootstrap.sh --skip ghostty,kitty --skip ruff --with nushell
 ```
 
 ### Manual deployment
 
-Run the install script to symlink every tool directory except `helix/` into `~/.config/`. Tools whose command is not on `PATH` are skipped (`nushell` is detected via `nu`); pass `--all` to link everything regardless. It is idempotent; anything already at the destination is backed up as `*.bak.<timestamp>` first, and only the 3 most recent backups per tool are kept. The installer intentionally targets `~/.config`; custom `XDG_CONFIG_HOME` locations are not supported because Yazi's syntax theme uses a static absolute path:
+Run the install script to symlink every tool directory into `~/.config/`. Tools whose command is not on `PATH` are skipped (`nushell` is detected via `nu`, `helix` via `hx`); pass `--all` to link everything regardless. It is idempotent; anything already at the destination is backed up as `*.bak.<timestamp>` first, and only the 3 most recent backups per tool are kept. The installer intentionally targets `~/.config`; custom `XDG_CONFIG_HOME` locations are not supported because Yazi's syntax theme uses a static absolute path:
 
 ```sh
 ./install.sh

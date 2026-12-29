@@ -25,28 +25,32 @@ plan_action() {
 }
 
 # Fedora package names; ghostty, yazi and lazygit are not in the official repos.
-all_packages=(
-    fish nushell tmux neovim fastfetch kitty ghostty yazi lazygit
+default_packages=(
+    fish tmux neovim fastfetch kitty ghostty yazi lazygit
     fd-find ripgrep btop wl-clipboard ruff ty
-    clang-tools-extra nodejs-npm
+    clang-tools-extra nodejs
     cascadia-code-nf-fonts git curl
 )
+optional_packages=(nushell)
+all_packages=("${default_packages[@]}" "${optional_packages[@]}")
 
 usage() {
     cat <<'EOF'
-Usage: ./bootstrap.sh [--skip name[,name...]]... [-y|--yes]
+Usage: ./bootstrap.sh [--skip name[,name...]]... [--with name[,name...]]... [-y|--yes]
 
 Shows the installation plan and asks for confirmation before installing;
 -y/--yes skips the confirmation (for non-interactive runs).
 
 Skip components by package name, plus "starship" and "rust-analyzer"
 (installed via rustup, not dnf).
+Install opt-in packages (nushell) via --with.
 Skipping ghostty, yazi or lazygit also skips its COPR repository.
-Example: ./bootstrap.sh --skip ghostty,kitty --skip ruff
+Example: ./bootstrap.sh --skip ghostty,kitty --skip ruff --with nushell
 EOF
 }
 
 skip=()
+with=()
 assume_yes=0
 while (($#)); do
     case "$1" in
@@ -57,6 +61,12 @@ while (($#)); do
         --skip=*)
             [[ -n "${1#*=}" ]] || { echo "error: --skip needs a non-empty value" >&2; exit 1; }
             IFS=',' read -ra names <<< "${1#*=}"; skip+=("${names[@]}"); shift ;;
+        --with)
+            (($# >= 2)) && [[ -n "$2" ]] || { echo "error: --with needs a non-empty value" >&2; exit 1; }
+            IFS=',' read -ra names <<< "$2"; with+=("${names[@]}"); shift 2 ;;
+        --with=*)
+            [[ -n "${1#*=}" ]] || { echo "error: --with needs a non-empty value" >&2; exit 1; }
+            IFS=',' read -ra names <<< "${1#*=}"; with+=("${names[@]}"); shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown argument '$1'" >&2; usage >&2; exit 1 ;;
     esac
@@ -70,15 +80,29 @@ skipped() {
     return 1
 }
 
-if ((${#skip[@]})); then
-    for name in "${skip[@]}"; do
-        valid=0
-        for known in starship rust-analyzer "${all_packages[@]}"; do
-            [[ "$name" == "$known" ]] && valid=1 && break
-        done
-        ((valid)) || { echo "error: unknown skip name '$name'" >&2; usage >&2; exit 1; }
+wanted() {
+    local name
+    for name in "${with[@]}"; do
+        [[ "$name" == "$1" ]] && return 0
     done
-fi
+    return 1
+}
+
+for name in ${skip[@]+"${skip[@]}"}; do
+    valid=0
+    for known in starship rust-analyzer "${all_packages[@]}"; do
+        [[ "$name" == "$known" ]] && valid=1 && break
+    done
+    ((valid)) || { echo "error: unknown skip name '$name'" >&2; usage >&2; exit 1; }
+done
+
+for name in ${with[@]+"${with[@]}"}; do
+    valid=0
+    for known in "${optional_packages[@]}"; do
+        [[ "$name" == "$known" ]] && valid=1 && break
+    done
+    ((valid)) || { echo "error: unknown --with name '$name' (opt-in: ${optional_packages[*]})" >&2; usage >&2; exit 1; }
+done
 
 SUDO=""
 if ((EUID != 0)); then
@@ -99,8 +123,13 @@ build_fedora_plan() {
     skipped yazi || coprs+=(lihaohong/yazi)
     skipped lazygit || coprs+=(dejan/lazygit)
 
-    for package in "${all_packages[@]}"; do
+    for package in "${default_packages[@]}"; do
         skipped "$package" || packages+=("$package")
+    done
+    for package in "${optional_packages[@]}"; do
+        if wanted "$package" && ! skipped "$package"; then
+            packages+=("$package")
+        fi
     done
 }
 
@@ -139,6 +168,12 @@ show_plan() {
     if ((${#packages[@]})); then
         printf '  %sdnf packages%s (already-installed ones are skipped):\n' "$cyan" "$reset"
         printf '%s\n' "${packages[*]}" | fmt -w 68 | sed 's/^/    /'
+    fi
+
+    if skipped nushell; then
+        plan_action skipped nushell "(--skip)"
+    elif ! wanted nushell; then
+        plan_action skipped nushell "(opt-in via --with nushell)"
     fi
 
     if skipped starship; then

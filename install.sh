@@ -27,7 +27,7 @@ CONFIG_HOME="$HOME/.config"
 BACKUP_SUFFIX=".bak.$(date +%Y%m%d%H%M%S)"
 KEEP_BACKUPS=3
 
-TOOLS=(fastfetch fish ghostty kitty nushell nvim tmux yazi)
+TOOLS=(fastfetch fish ghostty helix kitty nushell nvim tmux yazi)
 
 mkdir -p "$CONFIG_HOME"
 
@@ -40,9 +40,12 @@ for tool in "${TOOLS[@]}"; do
         continue
     fi
 
-    # nushell's command is nu; every other tool matches its directory name.
-    cmd="$tool"
-    [[ "$tool" == nushell ]] && cmd=nu
+    # Command name when it differs from the directory name.
+    case "$tool" in
+        nushell) cmd=nu ;;
+        helix) cmd=hx ;;
+        *) cmd="$tool" ;;
+    esac
     if (( ! LINK_ALL )) && ! command -v "$cmd" >/dev/null; then
         say "$yellow" skip "$tool ($cmd not installed)"
         continue
