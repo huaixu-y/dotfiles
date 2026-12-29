@@ -61,7 +61,7 @@ local function decorate_input(input_win, input_buf)
   vim.wo[input_win].listchars = "precedes:…,extends:…"
   vim.wo[input_win].sidescrolloff = 0
   vim.api.nvim_buf_set_extmark(input_buf, ns, 0, 0, {
-    virt_text = { { "❯ ", "DotfilesDashboardKey" } },
+    virt_text = { { " ❯ ", "DotfilesDashboardKey" } },
     virt_text_pos = "inline",
     right_gravity = false, -- keep the prompt before text inserted at column zero
   })
@@ -470,34 +470,36 @@ function M.pick(files, title, on_choice, opts)
     return { { text, "DotfilesDashboardPickerCount" } }
   end
 
+  -- Divider border shared with the list window; prompt zindex covers the list's top border.
+  local PROMPT_DIVIDER_BORDER = { "╭", "─", "╮", "│", "┤", "─", "├", "│" }
+
   local function layout()
     local width = math.max(1, math.min(100, math.floor(vim.o.columns * 0.65), vim.o.columns - 4))
     local bordered = vim.o.lines >= 6
     local height = bordered and math.min(PICKER_HEIGHT, math.max(1, vim.o.lines - 10))
       or math.min(PICKER_HEIGHT, math.max(1, vim.o.lines - 2))
-    local total_height = height + (bordered and 5 or 1)
+    local total_height = height + (bordered and 4 or 1)
     local top = math.max(0, math.floor((vim.o.lines - total_height) / 2))
     local left = math.max(0, math.floor((vim.o.columns - width) / 2))
-    local border = bordered and "rounded" or "none"
     return {
       relative = "editor",
       row = top,
       col = left,
       width = width,
       height = 1,
-      border = border,
+      border = bordered and PROMPT_DIVIDER_BORDER or "none",
       title = bordered and adaptive_title(title, width) or "",
       title_pos = "center",
+      footer = bordered and count_title(width) or "",
+      footer_pos = "center",
       zindex = 61,
     }, {
       relative = "editor",
-      row = top + (bordered and 3 or 1),
+      row = top + (bordered and 2 or 1),
       col = left,
       width = width,
       height = height,
-      border = border,
-      title = bordered and count_title(width) or "",
-      title_pos = "center",
+      border = bordered and "rounded" or "none",
       footer = bordered and footer(width) or "",
       footer_pos = "center",
       zindex = 60,
@@ -510,77 +512,85 @@ function M.pick(files, title, on_choice, opts)
     end
     local width = vim.api.nvim_win_get_width(list_win)
     local height = math.max(1, vim.api.nvim_win_get_height(list_win))
-    local path_width = math.max(1, width - 2)
+    local path_col = 3 -- aligns with the 3-cell " ❯ " prompt marker
+    local path_width = math.max(1, width - path_col - 1)
     local lines, marks = {}, {}
     local last_visible = math.min(#filtered, first_row + height - 1)
 
     for idx = first_row, last_visible do
-      local path = filtered[idx]
+      local item = filtered[idx]
       local row = #lines
-      local display = truncate_item(display_path(path), path_width)
-      lines[#lines + 1] = " " .. display .. " "
-      local path_col = 1
-      local slash = display:match("^.*()/")
-      if slash then
-        marks[#marks + 1] = {
-          row = row,
-          col = path_col,
-          stop = path_col + slash,
-          hl = "DotfilesDashboardPickerDirectory",
-        }
-        if slash < #display then
+      if opts.render_item then
+        local rendered = opts.render_item(item, math.max(1, width - 1))
+        lines[#lines + 1] = rendered.line
+        for _, m in ipairs(rendered.marks or {}) do
+          marks[#marks + 1] = { row = row, col = m.col, stop = m.stop, hl = m.hl }
+        end
+      else
+        local display = truncate_item(display_path(item), path_width)
+        lines[#lines + 1] = string.rep(" ", path_col) .. display .. " "
+        local slash = display:match("^.*()/")
+        if slash then
           marks[#marks + 1] = {
             row = row,
-            col = path_col + slash,
+            col = path_col,
+            stop = path_col + slash,
+            hl = "DotfilesDashboardPickerDirectory",
+          }
+          if slash < #display then
+            marks[#marks + 1] = {
+              row = row,
+              col = path_col + slash,
+              stop = path_col + #display,
+              hl = "DotfilesDashboardPickerPath",
+            }
+          end
+        else
+          marks[#marks + 1] = {
+            row = row,
+            col = path_col,
             stop = path_col + #display,
             hl = "DotfilesDashboardPickerPath",
           }
         end
-      else
-        marks[#marks + 1] = {
-          row = row,
-          col = path_col,
-          stop = path_col + #display,
-          hl = "DotfilesDashboardPickerPath",
-        }
-      end
 
-      if #tokens > 0 then
-        local disp_lower = display:lower()
-        local disp_slash = disp_lower:match("^.*()/")
-        local disp_name = disp_slash and disp_lower:sub(disp_slash + 1) or disp_lower
-        local disp_off = disp_slash and disp_slash + 1 or 1
-        local positions = collect_positions(disp_lower, disp_name, disp_off, tokens)
-        if #positions > 0 then
-          table.sort(positions)
-          local first, last = nil, nil
-          for i = 1, #positions + 1 do
-            local pos = positions[i]
-            if pos and (last == nil or pos <= last + 1) then
-              if first == nil then
-                first = pos
-              end
-              last = pos
-            else
-              -- Keep UTF-8 codepoint boundaries intact.
-              while display:byte(first) and display:byte(first) >= 0x80 and display:byte(first) < 0xC0 do
-                first = first - 1
-              end
-              while true do
-                local next_b = display:byte(last + 1)
-                if next_b and next_b >= 0x80 and next_b < 0xC0 then
-                  last = last + 1
-                else
-                  break
+        if #tokens > 0 then
+          local disp_lower = display:lower()
+          local disp_slash = disp_lower:match("^.*()/")
+          local disp_name = disp_slash and disp_lower:sub(disp_slash + 1) or disp_lower
+          local disp_off = disp_slash and disp_slash + 1 or 1
+          local positions = collect_positions(disp_lower, disp_name, disp_off, tokens)
+          if #positions > 0 then
+            table.sort(positions)
+            local first, last = nil, nil
+            for i = 1, #positions + 1 do
+              local pos = positions[i]
+              if pos and (last == nil or pos <= last + 1) then
+                if first == nil then
+                  first = pos
                 end
+                last = pos
+              else
+                -- Keep UTF-8 codepoint boundaries intact.
+                while display:byte(first) and display:byte(first) >= 0x80 and display:byte(first) < 0xC0 do
+                  first = first - 1
+                end
+                while true do
+                  local next_b = display:byte(last + 1)
+                  if next_b and next_b >= 0x80 and next_b < 0xC0 then
+                    last = last + 1
+                  else
+                    break
+                  end
+                end
+                marks[#marks + 1] = {
+                  row = row,
+                  col = path_col + first - 1,
+                  stop = path_col + last,
+                  hl = "DotfilesDashboardPickerMatch",
+                }
+                first, last = pos, pos
               end
-              marks[#marks + 1] = {
-                row = row,
-                col = first, -- includes the leading space
-                stop = last + 1,
-                hl = "DotfilesDashboardPickerMatch",
-              }
-              first, last = pos, pos
             end
           end
         end
@@ -598,9 +608,9 @@ function M.pick(files, title, on_choice, opts)
           label = opts.empty_label or "No matching files"
         end
       end
-      local message = truncate_head(label, math.max(1, width - 2))
-      lines = { " " .. message .. " " }
-      marks = { { row = 0, col = 1, stop = 1 + #message, hl = "DotfilesDashboardSubtitle" } }
+      local message = truncate_head(label, math.max(1, width - path_col - 1))
+      lines = { string.rep(" ", path_col) .. message .. " " }
+      marks = { { row = 0, col = path_col, stop = path_col + #message, hl = "DotfilesDashboardSubtitle" } }
     end
 
     vim.bo[list_buf].modifiable = true
@@ -617,11 +627,14 @@ function M.pick(files, title, on_choice, opts)
   end
 
   local function update_title()
-    local width = vim.api.nvim_win_get_width(list_win)
+    if not prompt or not prompt.win or not vim.api.nvim_win_is_valid(prompt.win) then
+      return
+    end
+    local width = vim.api.nvim_win_get_width(prompt.win)
     local title_cfg = count_title(width)
     local key = type(title_cfg) == "table" and title_cfg[1] and title_cfg[1][1] or ""
     if key ~= last_count_text then
-      vim.api.nvim_win_set_config(list_win, { title = title_cfg, title_pos = "center" })
+      vim.api.nvim_win_set_config(prompt.win, { footer = title_cfg, footer_pos = "center" })
       last_count_text = key
     end
   end
