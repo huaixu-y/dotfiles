@@ -399,6 +399,7 @@ function M.pick(files, title, on_choice, opts)
   local debounce_gen, filter_pending = 0, false
   local last_count_text = nil
 
+  local active_query = ""
   local list_win, prompt = nil, nil
 
   local function sync_caches(list)
@@ -602,7 +603,7 @@ function M.pick(files, title, on_choice, opts)
       if not label then
         if loading and #all_files == 0 then
           label = external and "Searching…" or "Searching files…"
-        elseif #all_files == 0 and last_query == "" and opts.idle_label then
+        elseif #all_files == 0 and (last_query or ""):match("^%s*$") and opts.idle_label then
           label = opts.idle_label
         else
           label = opts.empty_label or "No matching files"
@@ -760,14 +761,30 @@ function M.pick(files, title, on_choice, opts)
     filter_pending = false
   end
 
+  local function prompt_query()
+    return table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " ")
+  end
+
+  local function dispatch_external_query(query)
+    cancel_debounce()
+    active_query = query
+    -- Clear superseded results before starting the new external search.
+    loading = true
+    empty_label_override = nil
+    sync_caches({})
+    apply_filter(true)
+    opts.on_query(query)
+  end
+
   local function flush_filter()
-    if filter_pending then
-      cancel_debounce()
-      if external then
-        opts.on_query(table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " "))
-      else
-        apply_filter(true)
+    if external then
+      local query = prompt_query()
+      if filter_pending or query ~= active_query then
+        dispatch_external_query(query)
       end
+    elseif filter_pending then
+      cancel_debounce()
+      apply_filter(true)
     end
   end
 
@@ -779,25 +796,22 @@ function M.pick(files, title, on_choice, opts)
       if gen ~= debounce_gen then
         return
       end
-      filter_pending = false
       if prompt.closed then
         return
       end
       if external then
-        opts.on_query(table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " "))
+        dispatch_external_query(prompt_query())
       else
+        filter_pending = false
         apply_filter(true)
       end
     end, external and 50 or DEBOUNCE_MS)
   end
 
   local function choose()
-    if external then
-      -- Live results stream in; confirm picks what is currently listed.
-      cancel_debounce()
-    else
-      flush_filter()
-    end
+    -- In external mode a pending query is flushed (clearing stale rows) rather than
+    -- cancelling it; confirmation only proceeds if fresh results are already present.
+    flush_filter()
     if prompt.closed or not vim.api.nvim_win_is_valid(list_win) then
       return
     end
@@ -906,7 +920,14 @@ function M.pick(files, title, on_choice, opts)
     if prompt.closed then
       return
     end
-    cancel_debounce()
+    if external then
+      -- Superseded in-flight batches must not cancel or overwrite a pending input query.
+      if filter_pending then
+        return
+      end
+    else
+      cancel_debounce()
+    end
     loading = not done
     empty_label_override = empty_override
     sync_caches(new_files)
