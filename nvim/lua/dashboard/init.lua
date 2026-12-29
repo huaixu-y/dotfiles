@@ -1,5 +1,4 @@
 -- Dependency-free start page: rendered into the untouched empty buffer on a bare `nvim` launch.
-local file_picker = require("picker")
 local util = require("util")
 
 local M = {}
@@ -93,13 +92,25 @@ local function edit(path)
 end
 
 local menu = {
-  { icon = "󰈅", label = "New file", key = "n", action = file_picker.new_file, hl = "DotfilesDashboardIcon" },
-  { icon = "󰍉", label = "Find file", key = "f", action = file_picker.find_files, hl = "DotfilesDashboardFindIcon" },
+  {
+    icon = "󰈅",
+    label = "New file",
+    key = "n",
+    action = function() require("picker").new_file() end,
+    hl = "DotfilesDashboardIcon",
+  },
+  {
+    icon = "󰍉",
+    label = "Find file",
+    key = "f",
+    action = function() require("picker").find_files() end,
+    hl = "DotfilesDashboardFindIcon",
+  },
   {
     icon = "󰋚",
     label = "Recent files",
     key = "r",
-    action = file_picker.recent_files,
+    action = function() require("picker").recent_files() end,
     hl = "DotfilesDashboardRecentIcon",
   },
   {
