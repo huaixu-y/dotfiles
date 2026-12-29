@@ -387,7 +387,8 @@ function M.pick(files, title, on_choice, opts)
   local lower_files, lower_names, name_offsets = {}, {}, {}
   local cached_count = 0
 
-  local filtered, filtered_indices = {}, {}
+  local filtered, filtered_indices, filtered_packed = {}, {}, {}
+  local scored_count = 0 -- leading prefix of all_files already incorporated into filtered
   local last_query = nil
   local last_token_texts = {}
   local tokens = {}
@@ -407,9 +408,10 @@ function M.pick(files, title, on_choice, opts)
       all_files = list
       last_files_ref = list
       cached_count = #list
-      return
+      return true
     end
-    if list ~= last_files_ref or #list < cached_count then
+    local reset = list ~= last_files_ref or #list < cached_count
+    if reset then
       lower_files, lower_names, name_offsets = {}, {}, {}
       cached_count = 0
       last_files_ref = list
@@ -424,10 +426,10 @@ function M.pick(files, title, on_choice, opts)
       name_offsets[i] = slash and slash + 1 or 1
     end
     cached_count = #all_files
+    return reset
   end
 
   sync_caches(all_files)
-  filtered_file_count = cached_count
 
   local function current_index()
     if #filtered == 0 or not list_win or not vim.api.nvim_win_is_valid(list_win) then
@@ -664,7 +666,7 @@ function M.pick(files, title, on_choice, opts)
 
   local apply_internal_filter
 
-  local function apply_filter(reset_selection)
+  local function apply_filter(reset_selection, can_append)
     if prompt.closed or not list_win or not vim.api.nvim_win_is_valid(list_win) then
       return
     end
@@ -672,6 +674,7 @@ function M.pick(files, title, on_choice, opts)
     local query_changed = query ~= last_query
     local prev_idx = current_index() or 1
     local prev_path = filtered[prev_idx]
+    local prev_orig = not external and filtered_indices[prev_idx] or nil
 
     if external then
       local new_filtered = {}
@@ -681,13 +684,20 @@ function M.pick(files, title, on_choice, opts)
       filtered, tokens = new_filtered, {}
       last_query = query
     else
-      apply_internal_filter(query)
+      apply_internal_filter(query, can_append and not query_changed)
     end
 
     local selected = 1
     if not reset_selection and not query_changed and #filtered > 0 then
-      selected = prev_idx
-      if prev_path then
+      selected = math.min(prev_idx, #filtered)
+      if not external and prev_orig then
+        for i = 1, #filtered_indices do
+          if filtered_indices[i] == prev_orig then
+            selected = i
+            break
+          end
+        end
+      elseif prev_path then
         for i = 1, #filtered do
           if filtered[i] == prev_path then
             selected = i
@@ -702,7 +712,56 @@ function M.pick(files, title, on_choice, opts)
     set_selection(selected, true)
   end
 
-  apply_internal_filter = function(query)
+  apply_internal_filter = function(query, allow_append)
+    if allow_append and last_query ~= nil and scored_count <= cached_count then
+      -- Same query and append-only input: score only the new tail and merge sorted lists.
+      local tail_packed = {}
+      local m = 0
+      for i = scored_count + 1, cached_count do
+        local score = score_match(lower_files[i], lower_names[i], name_offsets[i], tokens)
+        if score then
+          m = m + 1
+          local centi = math.floor(score * 100 + 0.5) + SCORE_OFFSET
+          tail_packed[m] = -(centi * INDEX_BASE + (INDEX_BASE - i))
+        end
+      end
+      table.sort(tail_packed)
+
+      local merged_packed, new_filtered, new_indices = {}, {}, {}
+      local i1, i2, out = 1, 1, 0
+      local n1, n2 = #filtered_packed, #tail_packed
+      while i1 <= n1 and i2 <= n2 do
+        out = out + 1
+        local kp, kt = filtered_packed[i1], tail_packed[i2]
+        if kp <= kt then
+          merged_packed[out], new_filtered[out], new_indices[out] = kp, filtered[i1], filtered_indices[i1]
+          i1 = i1 + 1
+        else
+          local idx = INDEX_BASE - ((-kt) % INDEX_BASE)
+          merged_packed[out], new_filtered[out], new_indices[out] = kt, all_files[idx], idx
+          i2 = i2 + 1
+        end
+      end
+      while i1 <= n1 do
+        out = out + 1
+        merged_packed[out], new_filtered[out], new_indices[out] =
+          filtered_packed[i1], filtered[i1], filtered_indices[i1]
+        i1 = i1 + 1
+      end
+      while i2 <= n2 do
+        out = out + 1
+        local kt = tail_packed[i2]
+        local idx = INDEX_BASE - ((-kt) % INDEX_BASE)
+        merged_packed[out], new_filtered[out], new_indices[out] = kt, all_files[idx], idx
+        i2 = i2 + 1
+      end
+
+      filtered, filtered_indices, filtered_packed = new_filtered, new_indices, merged_packed
+      scored_count = cached_count
+      filtered_file_count = cached_count
+      return
+    end
+
     local new_tokens = tokenize(query)
     local can_narrow = cached_count == filtered_file_count
     if can_narrow then
@@ -746,7 +805,8 @@ function M.pick(files, title, on_choice, opts)
       new_indices[i] = idx
     end
 
-    filtered, filtered_indices = new_filtered, new_indices
+    filtered, filtered_indices, filtered_packed = new_filtered, new_indices, packed
+    scored_count = cached_count
     tokens = new_tokens
     last_query = query
     last_token_texts = {}
@@ -930,8 +990,8 @@ function M.pick(files, title, on_choice, opts)
     end
     loading = not done
     empty_label_override = empty_override
-    sync_caches(new_files)
-    apply_filter(false)
+    local reset = sync_caches(new_files)
+    apply_filter(false, not reset)
   end
 
   apply_filter(true)
