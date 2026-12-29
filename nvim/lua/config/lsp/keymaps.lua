@@ -16,6 +16,21 @@ local function format_selection(buf)
       start_row, end_row = end_row, start_row
     end
     range = { start = { start_row, 0 }, ["end"] = { end_row, -1 } }
+  elseif mode == "v" then
+    local start_row, end_row = vim.fn.line("v"), vim.fn.line(".")
+    local start_col, end_col = vim.fn.col("v"), vim.fn.col(".")
+    if start_row > end_row or (start_row == end_row and start_col > end_col) then
+      start_row, end_row = end_row, start_row
+      start_col, end_col = end_col, start_col
+    end
+    local end_line = vim.api.nvim_buf_get_lines(buf, end_row - 1, end_row, false)[1] or ""
+    local line_len = #end_line
+    local c = math.min(end_col, line_len)
+    local b = c > 0 and end_line:byte(c) or nil
+    local u8_len = (not b or b < 0x80) and 1 or (b < 0xE0 and 2 or (b < 0xF0 and 3 or 4))
+    -- 0-based exclusive byte end so the character under the cursor is included.
+    local end_excl = c == 0 and 0 or math.min(line_len, c - 1 + u8_len)
+    range = { start = { start_row, math.max(0, start_col - 1) }, ["end"] = { end_row, end_excl } }
   end
   vim.lsp.buf.format({ bufnr = buf, timeout_ms = 3000, range = range })
 end
