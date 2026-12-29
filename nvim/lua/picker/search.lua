@@ -96,8 +96,11 @@ function M.find_files(on_update, opts)
   local token = generation
   running = true
 
-  -- Cancel the job and let the caller close its picker when the origin disappears.
+  -- Cancel the job and let the caller close its picker when the origin window leaves origin_buf.
   local function abort_from_origin()
+    if token ~= generation then
+      return
+    end
     M.cancel()
     if opts and opts.on_abort then
       opts.on_abort()
@@ -111,11 +114,21 @@ function M.find_files(on_update, opts)
     once = true,
     callback = abort_from_origin,
   })
-  vim.api.nvim_create_autocmd({ "BufWinLeave", "BufDelete" }, {
+  vim.api.nvim_create_autocmd("BufDelete", {
     group = group,
     buf = origin_buf,
     once = true,
     callback = abort_from_origin,
+  })
+  -- BufWinLeave only fires once a buffer leaves all windows; BufWinEnter also catches an
+  -- origin window switching buffers while origin_buf stays visible in another split.
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    callback = function()
+      if origin_win and (not vim.api.nvim_win_is_valid(origin_win) or vim.api.nvim_win_get_buf(origin_win) ~= origin_buf) then
+        abort_from_origin()
+      end
+    end,
   })
 
   local files = {}
@@ -138,17 +151,18 @@ function M.find_files(on_update, opts)
     local last_emit = 0
 
     local function step()
-      if not is_active(token) or finished then
-        if not finished and token == generation then
-          M.cancel()
-        end
+      if finished or token ~= generation or not running then
+        return
+      end
+      if not is_active(token) then
+        abort_from_origin()
         return
       end
       local dir = table.remove(dirs)
       if not dir then
         finished = true
-        on_update(cwd, files, true)
         cleanup()
+        on_update(cwd, files, true)
         return
       end
       local batch = {}
@@ -236,7 +250,7 @@ function M.find_files(on_update, opts)
   end
 
   local function maybe_emit()
-    if finished or not is_active(token) or #files == emitted_count then
+    if finished or #files == emitted_count then
       return
     end
     if vim.uv.hrtime() - last_emit >= EMIT_INTERVAL_NS then
@@ -253,7 +267,11 @@ function M.find_files(on_update, opts)
   end
 
   local function flush_pending()
-    if finished or not is_active(token) then
+    if finished or token ~= generation or not running then
+      return
+    end
+    if not is_active(token) then
+      abort_from_origin()
       return
     end
     append_batch(extract(false))
@@ -261,16 +279,20 @@ function M.find_files(on_update, opts)
   end
 
   local function on_exit(result)
-    if finished or not is_active(token) then
+    if finished or token ~= generation or not running then
       return
     end
-    job = nil
+    if not is_active(token) then
+      abort_from_origin()
+      return
+    end
     if result.code == 0 then
       append_batch(extract(true))
       finished = true
-      on_update(cwd, files, true)
       cleanup()
+      on_update(cwd, files, true)
     else
+      job = nil
       -- Restart from scratch if the external tool failed midway.
       files = {}
       chunks = {}
