@@ -300,4 +300,172 @@ function M.find_files(on_update, opts)
   job = proc
 end
 
+-- Live content search via ripgrep; returns a handle with cancel().
+-- on_update(items, done, code) runs on the main loop with cumulative { path, lnum, col, text }.
+-- rg exit codes 0 (matches) and 1 (no matches) are normal; code 2 indicates an error (e.g. bad regex).
+function M.grep(pattern, on_update)
+  local cmd = {
+    "rg",
+    "--line-number",
+    "--column",
+    "--no-heading",
+    "--color=never",
+    "--max-columns=250",
+    "--max-columns-preview",
+    "--null",
+    "--hidden",
+  }
+  for _, name in ipairs(IGNORED_DIRS) do
+    vim.list_extend(cmd, { "--glob", "!" .. name .. "/" })
+  end
+  vim.list_extend(cmd, { "--", pattern })
+
+  local cwd = vim.fn.getcwd()
+  local cancelled, finished = false, false
+  local proc = nil
+  local chunks, tail = {}, ""
+  local flush_scheduled = false
+  local items = {}
+  local last_emit = 0
+  local emitted_count = 0
+  local emit_scheduled = false
+
+  local handle = {}
+  function handle.cancel()
+    if cancelled then
+      return
+    end
+    cancelled = true
+    finished = true
+    if proc then
+      pcall(function() proc:kill(15) end)
+      proc = nil
+    end
+  end
+
+  local function extract(final)
+    local data = tail .. table.concat(chunks)
+    chunks = {}
+    local from = 1
+    local batch = {}
+
+    local function parse(rec)
+      if rec == "" then
+        return
+      end
+      local nul = rec:find("\0", 1, true)
+      if not nul then
+        return
+      end
+      local path = rec:sub(1, nul - 1)
+      if path:sub(1, 2) == "./" then
+        path = path:sub(3)
+      end
+      local lnum, col, text = rec:sub(nul + 1):match("^(%d+):(%d+):(.*)$")
+      if lnum and path ~= "" then
+        batch[#batch + 1] = {
+          path = path,
+          lnum = tonumber(lnum),
+          col = tonumber(col),
+          text = (text or ""):gsub("\r$", ""),
+        }
+      end
+    end
+
+    while true do
+      local nl = data:find("\n", from, true)
+      if not nl then
+        break
+      end
+      parse(data:sub(from, nl - 1))
+      from = nl + 1
+    end
+    if final then
+      parse(data:sub(from))
+      tail = ""
+    else
+      tail = data:sub(from)
+    end
+    return batch
+  end
+
+  local function emit_now(done, code)
+    last_emit = vim.uv.hrtime()
+    emitted_count = #items
+    on_update(items, done, code)
+  end
+
+  local function maybe_emit()
+    if cancelled or finished or #items == emitted_count then
+      return
+    end
+    if vim.uv.hrtime() - last_emit >= EMIT_INTERVAL_NS then
+      emit_now(false, 0)
+    elseif not emit_scheduled then
+      emit_scheduled = true
+      vim.defer_fn(function()
+        emit_scheduled = false
+        if not cancelled and not finished and #items > emitted_count then
+          emit_now(false, 0)
+        end
+      end, 50)
+    end
+  end
+
+  local function flush_pending()
+    if cancelled or finished then
+      return
+    end
+    local batch = extract(false)
+    for i = 1, #batch do
+      items[#items + 1] = batch[i]
+    end
+    maybe_emit()
+  end
+
+  local function on_exit(result)
+    if cancelled then
+      return
+    end
+    proc = nil
+    finished = true
+    local batch = extract(true)
+    for i = 1, #batch do
+      items[#items + 1] = batch[i]
+    end
+    on_update(items, true, result.code)
+  end
+
+  local ok, started = pcall(vim.system, cmd, {
+    cwd = cwd,
+    stdout = function(_, data)
+      if data and #data > 0 then
+        chunks[#chunks + 1] = data
+        if not flush_scheduled then
+          flush_scheduled = true
+          vim.schedule(function()
+            flush_scheduled = false
+            flush_pending()
+          end)
+        end
+      end
+    end,
+  }, function(result)
+    vim.schedule(function()
+      on_exit(result)
+    end)
+  end)
+
+  if not ok then
+    vim.schedule(function()
+      if not cancelled then
+        on_exit({ code = 2 })
+      end
+    end)
+    return handle
+  end
+  proc = started
+  return handle
+end
+
 return M

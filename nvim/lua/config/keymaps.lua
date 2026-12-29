@@ -15,6 +15,12 @@ function M.setup()
   vim.keymap.set("n", "<leader>fr", function()
     require("picker").recent_files()
   end, { desc = "Recent files" })
+  vim.keymap.set("n", "<leader>fb", function()
+    require("picker").buffers()
+  end, { desc = "Find buffers" })
+  vim.keymap.set("n", "<leader>fg", function()
+    require("picker").grep()
+  end, { desc = "Live grep" })
 end
 
 return M

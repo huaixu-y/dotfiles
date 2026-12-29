@@ -370,7 +370,10 @@ end
 function M.pick(files, title, on_choice, opts)
   opts = opts or {}
   close_active()
-  if #files == 0 and not opts.loading then
+  local external = type(opts.on_query) == "function"
+  local truncate_item = opts.truncate == "head" and truncate_head or truncate_tail
+  local empty_label_override = nil
+  if #files == 0 and not opts.loading and not external then
     vim.notify("No files found", vim.log.levels.INFO)
     return nil
   end
@@ -399,6 +402,12 @@ function M.pick(files, title, on_choice, opts)
   local list_win, prompt = nil, nil
 
   local function sync_caches(list)
+    if external then
+      all_files = list
+      last_files_ref = list
+      cached_count = #list
+      return
+    end
     if list ~= last_files_ref or #list < cached_count then
       lower_files, lower_names, name_offsets = {}, {}, {}
       cached_count = 0
@@ -452,7 +461,9 @@ function M.pick(files, title, on_choice, opts)
     if vim.o.lines < 6 then
       return ""
     end
-    local text = (" %d/%d%s "):format(#filtered, #all_files, loading and "…" or "")
+    local text = external
+      and (" %d%s "):format(#filtered, loading and "…" or "")
+      or (" %d/%d%s "):format(#filtered, #all_files, loading and "…" or "")
     if vim.fn.strdisplaywidth(text) > width then
       return ""
     end
@@ -506,7 +517,7 @@ function M.pick(files, title, on_choice, opts)
     for idx = first_row, last_visible do
       local path = filtered[idx]
       local row = #lines
-      local display = truncate_tail(display_path(path), path_width)
+      local display = truncate_item(display_path(path), path_width)
       lines[#lines + 1] = " " .. display .. " "
       local path_col = 1
       local slash = display:match("^.*()/")
@@ -577,7 +588,16 @@ function M.pick(files, title, on_choice, opts)
     end
 
     if #filtered == 0 then
-      local label = loading and #all_files == 0 and "Searching files…" or "No matching files"
+      local label = empty_label_override
+      if not label then
+        if loading and #all_files == 0 then
+          label = external and "Searching…" or "Searching files…"
+        elseif #all_files == 0 and last_query == "" and opts.idle_label then
+          label = opts.idle_label
+        else
+          label = opts.empty_label or "No matching files"
+        end
+      end
       local message = truncate_head(label, math.max(1, width - 2))
       lines = { " " .. message .. " " }
       marks = { { row = 0, col = 1, stop = 1 + #message, hl = "DotfilesDashboardSubtitle" } }
@@ -628,6 +648,8 @@ function M.pick(files, title, on_choice, opts)
     update_title()
   end
 
+  local apply_internal_filter
+
   local function apply_filter(reset_selection)
     if prompt.closed or not list_win or not vim.api.nvim_win_is_valid(list_win) then
       return
@@ -637,6 +659,36 @@ function M.pick(files, title, on_choice, opts)
     local prev_idx = current_index() or 1
     local prev_path = filtered[prev_idx]
 
+    if external then
+      local new_filtered = {}
+      for i = 1, #all_files do
+        new_filtered[i] = all_files[i]
+      end
+      filtered, tokens = new_filtered, {}
+      last_query = query
+    else
+      apply_internal_filter(query)
+    end
+
+    local selected = 1
+    if not reset_selection and not query_changed and #filtered > 0 then
+      selected = prev_idx
+      if prev_path then
+        for i = 1, #filtered do
+          if filtered[i] == prev_path then
+            selected = i
+            break
+          end
+        end
+      end
+    end
+    if reset_selection or query_changed then
+      first_row = 1
+    end
+    set_selection(selected, true)
+  end
+
+  apply_internal_filter = function(query)
     local new_tokens = tokenize(query)
     local can_narrow = cached_count == filtered_file_count
     if can_narrow then
@@ -688,30 +740,21 @@ function M.pick(files, title, on_choice, opts)
       last_token_texts[i] = tokens[i].text
     end
     filtered_file_count = cached_count
+  end
 
-    local selected = 1
-    if not reset_selection and not query_changed and #filtered > 0 then
-      selected = prev_idx
-      if prev_path then
-        for i = 1, #filtered do
-          if filtered[i] == prev_path then
-            selected = i
-            break
-          end
-        end
-      end
-    end
-    if reset_selection or query_changed then
-      first_row = 1
-    end
-    set_selection(selected, true)
+  local function cancel_debounce()
+    debounce_gen = debounce_gen + 1
+    filter_pending = false
   end
 
   local function flush_filter()
     if filter_pending then
-      debounce_gen = debounce_gen + 1
-      filter_pending = false
-      apply_filter(true)
+      cancel_debounce()
+      if external then
+        opts.on_query(table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " "))
+      else
+        apply_filter(true)
+      end
     end
   end
 
@@ -724,14 +767,24 @@ function M.pick(files, title, on_choice, opts)
         return
       end
       filter_pending = false
-      if not prompt.closed then
+      if prompt.closed then
+        return
+      end
+      if external then
+        opts.on_query(table.concat(vim.api.nvim_buf_get_lines(prompt.buf, 0, -1, false), " "))
+      else
         apply_filter(true)
       end
-    end, DEBOUNCE_MS)
+    end, external and 50 or DEBOUNCE_MS)
   end
 
   local function choose()
-    flush_filter()
+    if external then
+      -- Live results stream in; confirm picks what is currently listed.
+      cancel_debounce()
+    else
+      flush_filter()
+    end
     if prompt.closed or not vim.api.nvim_win_is_valid(list_win) then
       return
     end
@@ -836,13 +889,13 @@ function M.pick(files, title, on_choice, opts)
     callback = schedule_filter,
   })
 
-  prompt.set_files = function(new_files, done)
+  prompt.set_files = function(new_files, done, empty_override)
     if prompt.closed then
       return
     end
-    filter_pending = false
-    debounce_gen = debounce_gen + 1
+    cancel_debounce()
     loading = not done
+    empty_label_override = empty_override
     sync_caches(new_files)
     apply_filter(false)
   end
