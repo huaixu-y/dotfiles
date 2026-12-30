@@ -47,9 +47,6 @@ function M.recent_files()
     if vim.fn.filereadable(path) == 1 and not seen[path] then
       seen[path] = true
       files[#files + 1] = path
-      if #files >= 200 then
-        break
-      end
     end
   end
   return ui.pick(files, "Recent files", edit)
