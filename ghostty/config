@@ -3,6 +3,8 @@ font-size = 11
 
 command = fish
 
+window-decoration = none
+
 background-opacity = 0.85
 background-opacity-cells = true
 background-blur = true
